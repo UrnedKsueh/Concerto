@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/logo.jpg" alt="Concerto logo" width="120">
+</p>
+
 <h1 align="center">Concerto</h1>
 
 <p align="center">
