@@ -24,11 +24,21 @@ It is written in plain Kotlin with Android Views and Canvas and has **no third-p
 > [!WARNING]
 > Concerto is an early release by one developer. Expect rough edges, and please report what you find on the [issue tracker](https://github.com/UrnedKsueh/Concerto/issues).
 
-<!-- Screenshots: put images in docs/images and add a table here, for example
-| Timeline | Effects | Step Sequencer |
-|---|---|---|
-| ![](docs/images/timeline.png) | ![](docs/images/effects.png) | ![](docs/images/stepseq.png) |
--->
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/phone-timeline.jpg" width="170"><br><sub>Timeline</sub></td>
+    <td align="center"><img src="docs/images/phone-menu.jpg" width="170"><br><sub>Menu</sub></td>
+    <td align="center"><img src="docs/images/phone-add-track.jpg" width="170"><br><sub>Add track</sub></td>
+    <td align="center"><img src="docs/images/phone-browser.jpg" width="170"><br><sub>Browser</sub></td>
+  </tr>
+</table>
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/tablet-home.jpg" width="380"><br><sub>Home on a tablet</sub></td>
+    <td align="center"><img src="docs/images/tablet-project.jpg" width="380"><br><sub>Project on a tablet</sub></td>
+  </tr>
+</table>
 
 ## Install
 
