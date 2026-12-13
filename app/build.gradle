@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace = 'com.concerto.app'
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.concerto.app"
+        minSdk = 24
+        targetSdk = 35
+        versionCode = 24
+        versionName = "1.4"
+    }
+
+    buildTypes {
+        release {
+            // R8 is off by default. Some on-device builders ship an R8 older than the Kotlin compiler, which can
+            // produce an app that closes on start. Build with -Pr8=true (for example on GitHub) to shrink and optimise.
+            def useR8 = project.hasProperty('r8') && project.property('r8') == 'true'
+            minifyEnabled useR8
+            shrinkResources useR8
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+}
+
+// No third-party dependencies in the app on purpose: plain Android Views + Canvas,
+// so it builds offline inside Android Code Studio. The two below are for the unit tests only (app/src/test).
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}

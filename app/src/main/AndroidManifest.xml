@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- Only for saving a generator's audio to the Music folder on Android 9 and older. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+
+    <!-- Lets Concerto see which installed apps are Concerto plugins. -->
+    <queries>
+        <intent>
+            <action android:name="com.concerto.action.PLUGIN" />
+            <category android:name="android.intent.category.DEFAULT" />
+        </intent>
+        <intent>
+            <action android:name="com.concerto.action.PLUGIN" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".ConcertoApp"
+        android:allowBackup="true"
+        android:icon="@drawable/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.Concerto">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.cnp" />
+                <data android:pathPattern=".*\\..*\\.cnp" />
+                <data android:pathPattern=".*\\..*\\..*\\.cnp" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.cnp" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.cnp" />
+                <data android:pathPattern=".*\\..*\\.cnp" />
+                <data android:pathPattern=".*\\..*\\..*\\.cnp" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.cnp" />
+            </intent-filter>
+        </activity>
+
+        <!-- Built-in generators. They answer the same plugin contract as separate plugin apps, so Concerto starts
+             them the same way, but they ship inside this app and are not exported. -->
+        <!-- Piano Roll is switched off for now. To bring it back, uncomment this entry and the line in PluginHost.kt.
+        <activity
+            android:name=".pianoroll.PluginActivity"
+            android:label="Piano Roll"
+            android:exported="false"
+            android:theme="@style/Theme.PianoRoll.Floating"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+        -->
+        <activity
+            android:name=".stepseq.PluginActivity"
+            android:label="Step Sequencer"
+            android:exported="false"
+            android:theme="@style/Theme.StepSeq.Floating"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+
+        <provider
+            android:name=".PluginFiles"
+            android:authorities="${applicationId}.pluginfiles"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

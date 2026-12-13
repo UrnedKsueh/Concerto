@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="true"
+        android:icon="@drawable/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.Plugin">
+
+        <!-- Concerto finds this activity by its action. The label is the name shown in Concerto's menu.
+             type "effect" puts it at the bottom of the Effect menu and sends it the selected clip.
+             Use type "generator" instead for a plugin that makes audio from nothing. -->
+        <activity
+            android:name=".PluginActivity"
+            android:label="Quieter (template)"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout">
+            <intent-filter>
+                <action android:name="com.concerto.action.PLUGIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data android:name="com.concerto.plugin.type" android:value="effect" />
+            <meta-data android:name="com.concerto.plugin.description" android:value="Template: makes the selected clip half as loud" />
+        </activity>
+    </application>
+</manifest>

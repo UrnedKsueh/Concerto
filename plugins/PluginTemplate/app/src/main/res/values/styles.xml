@@ -1,0 +1,11 @@
+<resources>
+    <!-- A window that floats over Concerto, with Concerto dimmed behind it. -->
+    <style name="Theme.Plugin" parent="android:Theme.Material.Dialog.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:windowMinWidthMajor">80%</item>
+        <item name="android:windowMinWidthMinor">90%</item>
+        <item name="android:textColorPrimary">#E8ECF4</item>
+    </style>
+</resources>
