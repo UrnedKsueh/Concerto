@@ -12,7 +12,7 @@ This file records how Concerto's code, artwork and wording were checked before r
 
 ## Public algorithms
 
-These are published techniques, implemented from their descriptions, with no code copied: Karplus-Strong plucked strings, a Freeverb-style reverb topology, Paul Kellet's pink-noise filter, radix-2 FFT, and the standard dual-tone keypad frequency pairs.
+These are published techniques, implemented from their descriptions, with no code copied: Karplus-Strong plucked strings, a Freeverb-style reverb topology, Paul Kellet's pink-noise filter, radix-2 FFT, the standard dual-tone keypad frequency pairs, the published biquad filter formulas (bell, shelf, low-pass and high-pass) from the Audio EQ Cookbook, a feedback delay line with a one-pole low-pass in the loop, and a lookahead noise gate with hold and hysteresis, and a windowed Fourier transform for the spectrum. The live Equalizer graph, Analyzer, Filter, Delay and Noise Gate were written from these descriptions alone. No code from other editors or plugins was read or copied.
 
 ## Third-party files in the repository
 

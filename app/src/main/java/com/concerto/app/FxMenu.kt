@@ -402,7 +402,7 @@ fun showManagePlugins(act: Activity, onDone: () -> Unit) {
     val rows = ArrayList<Row>()
     for (n in FxDefs.BUILT_IN) rows.add(Row(n, "Concerto", "Built-in"))
     for (e in FxDefs.ALL) rows.add(Row(e.name, "Concerto", "Built-in"))
-    for (n in listOf("Bass and Treble", "Compressor", "Limiter", "Reverb")) rows.add(Row("$n (live)", "Concerto", "Live"))
+    for (n in RtFx.STANDARD.map { it.second }) rows.add(Row("$n (live)", "Concerto", "Live"))
     for (pl in PluginHost.list(act, true)) rows.add(Row(pl.label, pl.pkg, if (pl.isEffect) "Plugin (effect)" else "Plugin (generator)"))
     rows.sortBy { it.name.lowercase() }
     val disabled = HashSet(act.getSharedPreferences("ui", Activity.MODE_PRIVATE).getStringSet("fxoff", emptySet()) ?: emptySet())

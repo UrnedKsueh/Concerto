@@ -6,8 +6,9 @@ A checklist for publishing a version on GitHub.
 
 1. Update `versionName` and increase `versionCode` in `app/build.gradle`.
 2. Move the `[Unreleased]` entries in `CHANGELOG.md` under the new version and date.
-3. Confirm the build and tests pass: `./gradlew :app:assembleRelease :app:testDebugUnitTest`.
-4. Follow the checks in `docs/ORIGINALITY.md` (name search, dependencies, assets).
+3. Add the release to `WhatsNew.RELEASES` in `WhatsNew.kt`, newest first, with the same code as `versionCode`. This is the text people see after an update, and it works offline.
+4. Confirm the build and tests pass: `./gradlew :app:assembleRelease :app:testDebugUnitTest`.
+5. Follow the checks in `docs/ORIGINALITY.md` (name search, dependencies, assets).
 
 ## 2. Sign
 

@@ -651,6 +651,31 @@ fun mixInto(project: Project, buf: FloatArray, pos: Long, frames: Int = buf.size
 }
 
 /**
+ * Adds one track alone into buf, for stem export. The track keeps its live effects, volume and pan.
+ * The master effects and master volume are left out, and mute and solo are ignored.
+ */
+fun mixTrackInto(t: Track, buf: FloatArray, pos: Long, frames: Int = buf.size / 2) {
+    val p = t.pan
+    val gl = t.vol * (if (p > 0f) 1f - p else 1f)
+    val gr = t.vol * (if (p < 0f) 1f + p else 1f)
+    if (t.fxOn && t.fx.any { it.enabled }) {
+        val tb = FloatArray(frames * 2)
+        mixTrack(t, tb, pos, frames, 1f, 1f)
+        RtFx.run(t.fx, tb, frames, pos)
+        for (i in 0 until frames) {
+            buf[i * 2] += tb[i * 2] * gl
+            buf[i * 2 + 1] += tb[i * 2 + 1] * gr
+        }
+    } else {
+        mixTrack(t, buf, pos, frames, gl, gr)
+    }
+    for (i in 0 until frames * 2) {
+        val v = buf[i]
+        buf[i] = if (v > 1f) 1f else if (v < -1f) -1f else v
+    }
+}
+
+/**
  * What the compressor and limiter graphs show while nothing plays through them: the audio around the playhead,
  * run through the chain up to and including the effect. It works on copies, so the real effects keep their state.
  * Track effects are left out when the effect sits on the master.

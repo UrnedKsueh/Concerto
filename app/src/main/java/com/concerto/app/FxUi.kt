@@ -27,6 +27,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.max
@@ -65,6 +67,8 @@ class KnobView(ctx: Context, private val sizeDp: Int) : View(ctx) {
     var min = 0f
     var max = 1f
     var def = 0f
+    /** Moves evenly per octave. Needs min above zero. */
+    var log = false
     var value = 0f
         private set
     var onBegin: (() -> Unit)? = null
@@ -83,7 +87,10 @@ class KnobView(ctx: Context, private val sizeDp: Int) : View(ctx) {
     private var moved = false
     private var lastTap = 0L
 
-    private fun frac(v: Float) = if (max > min) ((v - min) / (max - min)).coerceIn(0f, 1f) else 0f
+    private fun frac(v: Float): Float =
+        if (max <= min) 0f
+        else if (log && min > 0f) (ln(v.coerceIn(min, max) / min) / ln(max / min)).coerceIn(0f, 1f)
+        else ((v - min) / (max - min)).coerceIn(0f, 1f)
 
     fun setValue(v: Float, animate: Boolean) {
         value = v.coerceIn(min, max)
@@ -175,7 +182,12 @@ class KnobView(ctx: Context, private val sizeDp: Int) : View(ctx) {
                     moved = true
                     onBegin?.invoke()
                 }
-                val v = (startVal + dist / (160f * d) * (max - min)).coerceIn(min, max)
+                val v = if (log && min > 0f && max > min) {
+                    val f = (frac(startVal) + dist / (160f * d)).coerceIn(0f, 1f)
+                    (min * (max / min).pow(f)).coerceIn(min, max)
+                } else {
+                    (startVal + dist / (160f * d) * (max - min)).coerceIn(min, max)
+                }
                 value = v
                 shown = frac(v)
                 invalidate()
@@ -250,7 +262,14 @@ class ValueBox(ctx: Context, private val def: ParamDef) : FrameLayout(ctx) {
 
     private fun stepBy(dir: Int) {
         edit.clearFocus()
-        applyValue(cur + dir * (if (def.step > 0f) def.step else 1f))
+        if (def.log) {
+            // A log value steps by a semitone, so the arrows are useful from 20 Hz up to 20 kHz.
+            var nv = Math.round(cur * (if (dir > 0) 1.0595f else 1f / 1.0595f)).toFloat()
+            if (nv == cur) nv += dir
+            applyValue(nv)
+        } else {
+            applyValue(cur + dir * (if (def.step > 0f) def.step else 1f))
+        }
     }
 
     private fun commit() {
@@ -297,6 +316,7 @@ class ParamControl(
         knob.min = def.min
         knob.max = def.max
         knob.def = def.def
+        knob.log = def.log
         knob.onBegin = { hooks.begin() }
         knob.onValue = { v -> commit(v, true) }
         box.onBegin = { hooks.begin() }
@@ -1051,6 +1071,11 @@ class FxWindow(
         RtFx.BASS -> bassBody()
         RtFx.REV -> reverbBody()
         RtFx.LIM -> dynBody(listOf("threshold", "output"), listOf("lookahead", "knee", "release"))
+        RtFx.EQ -> eqBody()
+        RtFx.DELAY -> simpleBody(listOf("time", "feedback", "tone", "mix"), "pingpong")
+        RtFx.FILT -> simpleBody(listOf("hp", "lp", "res"), "steep")
+        RtFx.GATE -> dynBody(listOf("threshold", "floor"), listOf("attack", "hold", "release"), 48f)
+        RtFx.ANALYZER -> analyzerBody()
         else -> compBody()
     }
 
@@ -1178,10 +1203,133 @@ class FxWindow(
         previewBuild = this@FxWindow.previewBuild?.let { f -> { f(d) } }
     }
 
-    private fun dynBody(big: List<String>, small: List<String>): View {
+    /** One group of big knobs in a row, with an optional checkbox under it. */
+    private fun simpleBody(keys: List<String>, toggleKey: String?): View {
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(group(*keys.map { pc(it, ParamControl.BIG) }.toTypedArray()), LinearLayout.LayoutParams(WRAP, WRAP))
+        if (toggleKey != null) col.addView(tg(toggleKey), LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = ctx.dpi(12f) })
+        return col
+    }
+
+    /** The equalizer graph on top, then the knobs of the band that is selected, the output volume and a switch for the sound behind the curve. */
+    private fun eqBody(): View {
+        val eq = fx as EqFx
+        val titles = arrayOf("Band 1  Low shelf", "Band 2  Bell", "Band 3  Bell", "Band 4  High shelf")
+        val keys = arrayOf(arrayOf("lf", "lg"), arrayOf("m1f", "m1g", "m1q"), arrayOf("m2f", "m2g", "m2q"), arrayOf("hf", "hg"))
+        fun band(i: Int): View {
+            val box = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundBg(FX_GROUP, 6f, ctx, C.m(0xFF343B4A.toInt()))
+                setPadding(ctx.dpi(12f), ctx.dpi(8f), ctx.dpi(12f), ctx.dpi(8f))
+            }
+            box.addView(TextView(ctx).apply {
+                text = titles[i]
+                textSize = 12f
+                setTextColor(EqGraph.COLORS[i])
+                typeface = Typeface.DEFAULT_BOLD
+            })
+            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((k, key) in keys[i].withIndex()) {
+                row.addView(pc(key, ParamControl.SMALL_V), LinearLayout.LayoutParams(WRAP, WRAP).apply { if (k > 0) marginStart = ctx.dpi(10f) })
+            }
+            box.addView(row, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = ctx.dpi(6f) })
+            return box
+        }
+        // All four band boxes sit on top of each other, so the window keeps one size. Only the selected one shows.
+        val boxes = ArrayList<View>()
+        val holder = FrameLayout(ctx)
+        for (i in 0 until 4) {
+            val box = band(i)
+            boxes.add(box)
+            holder.addView(box, FrameLayout.LayoutParams(WRAP, WRAP))
+        }
+        fun select(i: Int) {
+            for ((k, b) in boxes.withIndex()) b.visibility = if (k == i) View.VISIBLE else View.INVISIBLE
+        }
+        val graph = EqGraph(ctx, eq, { hooks.begin() }, { hooks.changed(); refreshAll() }, { select(it) })
+        select(graph.selected)
+
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(graph, LinearLayout.LayoutParams(ctx.dpi(440f), ctx.dpi(200f)))
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(holder, LinearLayout.LayoutParams(WRAP, WRAP))
+        row.addView(pc("out", ParamControl.SMALL_V), LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = ctx.dpi(16f) })
+        col.addView(row, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = ctx.dpi(10f) })
+        col.addView(tg("spec"), LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = ctx.dpi(6f) })
+        return col
+    }
+
+    /** The Analyzer window, with a Spectrum and a Scope tab, a freeze switch and the settings under them. */
+    private fun analyzerBody(): View {
+        val an = fx as AnalyzerFx
+        val spec = SpectrumView(ctx, an)
+        val scope = ScopeView(ctx, an).apply { visibility = View.GONE }
+        val stack = FrameLayout(ctx)
+        stack.addView(spec, FrameLayout.LayoutParams(ctx.dpi(440f), ctx.dpi(220f)))
+        stack.addView(scope, FrameLayout.LayoutParams(ctx.dpi(440f), ctx.dpi(220f)))
+
+        val tabs = ArrayList<TextView>()
+        fun show(i: Int) {
+            spec.visibility = if (i == 0) View.VISIBLE else View.GONE
+            scope.visibility = if (i == 1) View.VISIBLE else View.GONE
+            for ((k, t) in tabs.withIndex()) {
+                t.setTextColor(if (k == i) C.ACC else C.DIM)
+                t.typeface = if (k == i) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            }
+        }
+        fun tab(label: String, i: Int) = TextView(ctx).apply {
+            text = label
+            textSize = 13f
+            setPadding(ctx.dpi(2f), ctx.dpi(6f), ctx.dpi(14f), ctx.dpi(6f))
+            setOnClickListener { show(i) }
+            tabs.add(this)
+        }
+        val top = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        top.addView(tab("Spectrum", 0), LinearLayout.LayoutParams(WRAP, WRAP))
+        top.addView(tab("Scope", 1), LinearLayout.LayoutParams(WRAP, WRAP))
+        top.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+        val freeze = CheckBox(ctx).apply {
+            text = "Freeze"
+            textSize = 12f
+            setTextColor(C.TEXT)
+            buttonTintList = ColorStateList.valueOf(FX_PURPLE)
+            setOnCheckedChangeListener { _, on ->
+                spec.frozen = on
+                scope.frozen = on
+            }
+        }
+        top.addView(freeze, LinearLayout.LayoutParams(WRAP, WRAP))
+        show(0)
+
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(top, LinearLayout.LayoutParams(ctx.dpi(440f), WRAP))
+        col.addView(stack, LinearLayout.LayoutParams(WRAP, WRAP))
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(group(pc("smooth", ParamControl.SMALL_H), pc("tilt", ParamControl.SMALL_H)), LinearLayout.LayoutParams(WRAP, WRAP))
+        val checks = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        checks.addView(tg("peak"))
+        checks.addView(tg("log"))
+        row.addView(checks, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = ctx.dpi(16f) })
+        col.addView(row, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = ctx.dpi(10f) })
+        return col
+    }
+
+    private fun dynBody(big: List<String>, small: List<String>, graphRange: Float = 12f): View {
         val dyn = fx as DynEffect
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val graph = FxGraph(ctx, dyn).apply { usePreview(dyn) }
+        val graph = FxGraph(ctx, dyn).apply {
+            range = graphRange
+            usePreview(dyn)
+        }
         col.addView(showRow(graph))
         col.addView(graph, LinearLayout.LayoutParams(ctx.dpi(440f), ctx.dpi(150f)).apply { topMargin = ctx.dpi(8f) })
         val g = LinearLayout(ctx).apply {

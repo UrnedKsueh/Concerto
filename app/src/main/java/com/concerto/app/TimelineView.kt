@@ -601,7 +601,8 @@ class TimelineView(ctx: Context, private val project: Project) : View(ctx) {
                     val top = rowTop(hrow)
                     val onControl = xRect(top).contains(e.x, e.y) ||
                         (!ht.isLabel && (mRect(top).contains(e.x, e.y) || sRect(top).contains(e.x, e.y) ||
-                            knobRect(top).contains(e.x, e.y) || sliderRect(top).contains(e.x, e.y)))
+                            knobRect(top).contains(e.x, e.y) || sliderRect(top).contains(e.x, e.y) ||
+                            fxRect(top).contains(e.x, e.y)))
                     if (!onControl) {
                         selTrack = ht
                         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -802,8 +803,17 @@ class TimelineView(ctx: Context, private val project: Project) : View(ctx) {
         if (desk) RectF(dp(12f), top + dp(38f), dp(38f), top + dp(64f))
         else RectF(dp(82f), top + dp(49f), dp(110f), top + dp(77f))
 
+    /** The tap area of the effects button. On a tablet it is the wide button under the controls, on a phone the small one beside the name. */
     private fun fxRect(top: Float) =
-        if (desk) RectF(dp(12f), top + dp(74f), headerW - dp(12f), top + dp(100f)) else RectF()
+        if (desk) RectF(dp(12f), top + dp(74f), headerW - dp(12f), top + dp(100f))
+        else RectF(dp(54f), top, dp(86f), top + dp(26f))
+
+    /** The box that is drawn for the effects button. */
+    private fun fxBox(top: Float): RectF {
+        val r = fxRect(top)
+        if (!desk) r.inset(dp(2f), dp(3f))
+        return r
+    }
 
     private fun toggleRect() =
         RectF(dp(12f), (rulerH - dp(30f)) / 2f, dp(42f), (rulerH + dp(30f)) / 2f)
@@ -1954,7 +1964,9 @@ class TimelineView(ctx: Context, private val project: Project) : View(ctx) {
             val xr = xRect(top)
             txt.textSize = dp(13f)
             txt.isFakeBoldText = true
-            val name = TextUtils.ellipsize(t.name, txt, xr.left + dp(4f) - pad, TextUtils.TruncateAt.END).toString()
+            // On a phone the effects button sits between the name and the remove icon.
+            val nameRight = if (!desk && !t.isLabel) fxRect(top).left else xr.left + dp(4f)
+            val name = TextUtils.ellipsize(t.name, txt, nameRight - pad, TextUtils.TruncateAt.END).toString()
             text(c, name, pad, baselineFor(top + dp(if (desk) 19f else 14f), 13f), 13f, C.TEXT, true, Paint.Align.LEFT)
             if (desk) drawMoreButton(c, xr, t === menuTrack, "more:" + t.id) else icon(c, icX, xr.centerX(), xr.centerY(), 16f, C.DIM, "x:" + t.id)
 
@@ -1984,11 +1996,9 @@ class TimelineView(ctx: Context, private val project: Project) : View(ctx) {
             drawToggle(c, mRect(top), "M", t.mute, C.MUTE, C.TEXT)
             drawToggle(c, sRect(top), "S", t.solo, C.SOLO, 0xFF111111.toInt())
 
-            if (desk) {
-                val fr = fxRect(top)
-                outlineBox(c, fr)
-                icon(c, icFx, fr.centerX(), fr.centerY(), 16f, if (t.fxOn && t.fx.any { it.enabled }) FX_PURPLE else C.TEXT, "fx:" + t.id)
-            }
+            val fr = fxBox(top)
+            outlineBox(c, fr)
+            icon(c, icFx, fr.centerX(), fr.centerY(), if (desk) 16f else 14f, if (t.fxOn && t.fx.any { it.enabled }) FX_PURPLE else C.TEXT, "fx:" + t.id)
         }
         c.restore()
         vline(c, headerW - 1f, 0f, hgt, C.LINE)
@@ -2450,7 +2460,7 @@ class TimelineView(ctx: Context, private val project: Project) : View(ctx) {
                 mRect(top).contains(x, y) -> { t.mute = !t.mute; project.touch() }
                 sRect(top).contains(x, y) -> { t.solo = !t.solo; project.touch() }
                 knobRect(top).contains(x, y) -> {}
-                desk && fxRect(top).contains(x, y) -> {
+                fxRect(top).contains(x, y) -> {
                     selTrack = t
                     bump("fx:" + t.id)
                     onFxRequest?.invoke(t)

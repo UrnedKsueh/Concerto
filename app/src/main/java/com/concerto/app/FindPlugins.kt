@@ -250,7 +250,7 @@ fun showFindPlugins(act: Activity, onPluginManager: () -> Unit, onChanged: () ->
                 FxDefs.BUILT_IN.map { it to "Built in to Concerto" } +
                     FxDefs.ALL.map { it.name to (if (it.params.isEmpty()) "Built in, no settings" else "Built in, " + it.params.size + (if (it.params.size == 1) " setting" else " settings")) }
             ))
-            else -> place(effectCards(listOf("Bass and Treble", "Compressor", "Limiter", "Reverb").map { "$it (live)" to "Runs live on a track while it plays" }))
+            else -> place(effectCards(RtFx.STANDARD.map { it.second }.map { "$it (live)" to "Runs live on a track while it plays" }))
         }
         gridScroll.post { gridScroll.scrollTo(0, y) }
     }
@@ -306,6 +306,9 @@ private fun fxIcon(name: String): Int {
         "peak rebuild" -> R.drawable.ic_pencil
         "noise gate" -> R.drawable.ic_exit
         "reverb" -> R.drawable.ic_echo
+        "equalizer" -> R.drawable.ic_viz_half
+        "analyzer" -> R.drawable.ic_spectral
+        "filter" -> R.drawable.ic_sweep
         "delay" -> R.drawable.ic_loop
         "vocoder" -> R.drawable.ic_mic
         "tremolo" -> R.drawable.ic_wave

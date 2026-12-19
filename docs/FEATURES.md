@@ -5,7 +5,7 @@ This is the complete list of what Concerto does. For a short overview see the [R
 ## Layouts
 
 - **Tablet and landscape layout** (windows 640 dp wide or more): menu bar, Home and Project tabs, an icon toolbar, a master strip beside the timeline, wide track headers, a ruler and a status bar.
-- **Phone layout**: title and clock, compact track headers and a rounded bottom bar. A floating menu opens the File, Edit, Effects, View and Grid lists in place.
+- **Phone layout**: title and clock, compact track headers and a rounded bottom bar. A floating menu opens the File, Edit, Effects, View and Grid lists in place. The app opens on a Projects page with your recent projects, and Back from the editor returns to it.
 - Concerto starts full screen. **View > Full screen** turns this off.
 - **Workspaces**: Simple, Full and Studio, plus custom workspaces. Each remembers its own toolbar. Studio adds a tempo box, time signature menu, and a ruler that counts bars and beats.
 - **Themes**: Light and Dark, an accent colour, a high-contrast option and a choice of interface font.
@@ -56,7 +56,7 @@ Clip and track operations also include pitch and speed rendering, tempo follow, 
 
 ## Live effects
 
-Each track and the master have a non-destructive effect chain: Bass and Treble, Compressor, Limiter and Reverb. The chain runs before volume and pan, is used by playback and export, is saved with the project, and takes part in undo. Windows float over the editor, can be dragged and scaled, and have knobs, number boxes, per-effect presets and live level graphs.
+Each track and the master have a non-destructive effect chain: Bass and Treble, Compressor, Limiter, Reverb, Equalizer (four bands, with a graph you can drag), Filter (high-pass and low-pass), Noise Gate, Delay (with feedback, tone and ping-pong) and Analyzer (live spectrum and waveform). The chain runs before volume and pan, is used by playback and export, is saved with the project, and takes part in undo. Windows float over the editor, can be dragged and scaled, and have knobs, number boxes, per-effect presets and live level graphs.
 
 ## Generators
 
@@ -74,6 +74,7 @@ Sweep, Keypad tones, Noise, Silence, Tone, Plucked string, Click pattern and Lay
 - Autosave when the app goes to the background; on the next launch Concerto offers to restore the session.
 - Import MP3, WAV, M4A, OGG and FLAC using Android's own decoders.
 - Export WAV as 16-bit, 24-bit or 32-bit float. Title, artist, album and other tags are written to a `LIST INFO` chunk.
+- Export one mixed file, one file per track (stems, all the same length, named after the tracks and saved in a folder you pick), or just the selected range. Stems include each track's effects, volume and pan, and leave out the master effects. Choose 44.1 or 48 kHz, normalize to -1 dB and switch dither on or off. A progress bar with Cancel shows while it writes, and Share and Open buttons appear when it finishes.
 - Share audio through the system share sheet.
 - Track tags editor with templates and defaults for new projects.
 - Sample data export and import as text.

@@ -28,7 +28,9 @@ class ParamDef(
     val unit: String = "",
     val step: Float = 1f,
     val decimals: Int = 0,
-    val toggle: Boolean = false
+    val toggle: Boolean = false,
+    /** A log knob moves evenly per octave, which suits frequencies. min must be above zero. */
+    val log: Boolean = false
 ) {
     fun text(v: Float): String {
         val s = if (decimals <= 0) Math.round(v).toString() else String.format(java.util.Locale.US, "%." + decimals + "f", v)
@@ -184,6 +186,61 @@ private class Biquad {
         z1 = b1 * xd - a1 * y + z2
         z2 = b2 * xd - a2 * y
         return y.toFloat()
+    }
+
+    private fun setCoefs(nb0: Double, nb1: Double, nb2: Double, na0: Double, na1: Double, na2: Double) {
+        b0 = nb0 / na0
+        b1 = nb1 / na0
+        b2 = nb2 / na0
+        a1 = na1 / na0
+        a2 = na2 / na0
+    }
+
+    /** The size of the response at [f] Hz, in dB. */
+    fun magDb(f: Double): Double {
+        val w = 2.0 * PI * f / SR
+        val c1 = cos(w)
+        val s1 = sin(w)
+        val c2 = cos(2 * w)
+        val s2 = sin(2 * w)
+        val nr = b0 + b1 * c1 + b2 * c2
+        val ni = -(b1 * s1 + b2 * s2)
+        val dr = 1 + a1 * c1 + a2 * c2
+        val di = -(a1 * s1 + a2 * s2)
+        return 10.0 * log10((nr * nr + ni * ni) / (dr * dr + di * di) + 1e-30)
+    }
+
+    /** Passes the signal unchanged. */
+    fun identity() {
+        b0 = 1.0
+        b1 = 0.0
+        b2 = 0.0
+        a1 = 0.0
+        a2 = 0.0
+        clear()
+    }
+
+    /** A bell shaped boost or cut around f0, q sets how narrow it is. */
+    fun peak(f0: Double, gainDb: Double, q: Double) {
+        val a = 10.0.pow(gainDb / 40.0)
+        val w0 = 2.0 * PI * min(f0, SR * 0.45) / SR
+        val cw = cos(w0)
+        val alpha = sin(w0) / (2.0 * q)
+        setCoefs(1 + alpha * a, -2 * cw, 1 - alpha * a, 1 + alpha / a, -2 * cw, 1 - alpha / a)
+    }
+
+    fun lowPass(f0: Double, q: Double) {
+        val w0 = 2.0 * PI * min(f0, SR * 0.45) / SR
+        val cw = cos(w0)
+        val alpha = sin(w0) / (2.0 * q)
+        setCoefs((1 - cw) / 2, 1 - cw, (1 - cw) / 2, 1 + alpha, -2 * cw, 1 - alpha)
+    }
+
+    fun highPass(f0: Double, q: Double) {
+        val w0 = 2.0 * PI * min(f0, SR * 0.45) / SR
+        val cw = cos(w0)
+        val alpha = sin(w0) / (2.0 * q)
+        setCoefs((1 + cw) / 2, -(1 + cw), (1 + cw) / 2, 1 + alpha, -2 * cw, 1 - alpha)
     }
 
     fun shelf(low: Boolean, f0: Double, gainDb: Double) {
@@ -514,20 +571,363 @@ class ReverbFx : RtEffect(RtFx.REV, DEFS) {
     }
 }
 
+// ---- Equalizer ----
+
+/** Four bands in a row. A low shelf, two bells and a high shelf, with an output gain. */
+class EqFx : RtEffect(RtFx.EQ, DEFS) {
+    companion object {
+        val DEFS = listOf(
+            ParamDef("lf", "Freq", 20f, 1000f, 100f, "Hz", log = true),
+            ParamDef("lg", "Gain", -18f, 18f, 0f, "dB", 0.5f, 1),
+            ParamDef("m1f", "Freq", 100f, 8000f, 500f, "Hz", log = true),
+            ParamDef("m1g", "Gain", -18f, 18f, 0f, "dB", 0.5f, 1),
+            ParamDef("m1q", "Q", 0.3f, 8f, 1f, "", 0.1f, 1),
+            ParamDef("m2f", "Freq", 500f, 16000f, 3000f, "Hz", log = true),
+            ParamDef("m2g", "Gain", -18f, 18f, 0f, "dB", 0.5f, 1),
+            ParamDef("m2q", "Q", 0.3f, 8f, 1f, "", 0.1f, 1),
+            ParamDef("hf", "Freq", 1000f, 20000f, 8000f, "Hz", log = true),
+            ParamDef("hg", "Gain", -18f, 18f, 0f, "dB", 0.5f, 1),
+            ParamDef("out", "Output volume", -24f, 24f, 0f, "dB", 0.5f, 1),
+            ParamDef("spec", "Show the sound behind the curve", 0f, 1f, 1f, toggle = true)
+        )
+    }
+
+    /** The sound going in, for the graph in the effect window. */
+    val tap = SpectrumTap()
+
+    /**
+     * The combined response of the four bands and the output volume, in dB, at each of [freqs]. It works from the
+     * current knob values on its own filters, so it is safe to call while the sound is playing.
+     */
+    fun responseCurve(freqs: DoubleArray): DoubleArray {
+        val bs = Array(4) { Biquad() }
+        val on = BooleanArray(4)
+        val lg = get("lg")
+        val m1g = get("m1g")
+        val m2g = get("m2g")
+        val hg = get("hg")
+        on[0] = abs(lg) >= 0.05f
+        on[1] = abs(m1g) >= 0.05f
+        on[2] = abs(m2g) >= 0.05f
+        on[3] = abs(hg) >= 0.05f
+        if (on[0]) bs[0].shelf(true, get("lf").toDouble(), lg.toDouble())
+        if (on[1]) bs[1].peak(get("m1f").toDouble(), m1g.toDouble(), get("m1q").toDouble())
+        if (on[2]) bs[2].peak(get("m2f").toDouble(), m2g.toDouble(), get("m2q").toDouble())
+        if (on[3]) bs[3].shelf(false, get("hf").toDouble(), hg.toDouble())
+        val out = get("out").toDouble()
+        return DoubleArray(freqs.size) { i ->
+            var db = out
+            for (k in 0 until 4) if (on[k]) db += bs[k].magDb(freqs[i])
+            db
+        }
+    }
+
+    private val bl = Array(4) { Biquad() }
+    private val br = Array(4) { Biquad() }
+    private val on = BooleanArray(4)
+    private var ver = -1
+    private var gain = 1f
+
+    private fun band(i: Int, gainDb: Float, setup: (Biquad) -> Unit) {
+        on[i] = abs(gainDb) >= 0.05f
+        for (b in arrayOf(bl[i], br[i])) {
+            if (on[i]) setup(b) else b.identity()
+        }
+    }
+
+    private fun update() {
+        val lg = get("lg")
+        val m1g = get("m1g")
+        val m2g = get("m2g")
+        val hg = get("hg")
+        band(0, lg) { it.shelf(true, get("lf").toDouble(), lg.toDouble()) }
+        band(1, m1g) { it.peak(get("m1f").toDouble(), m1g.toDouble(), get("m1q").toDouble()) }
+        band(2, m2g) { it.peak(get("m2f").toDouble(), m2g.toDouble(), get("m2q").toDouble()) }
+        band(3, hg) { it.shelf(false, get("hf").toDouble(), hg.toDouble()) }
+        gain = dbToLin(get("out"))
+    }
+
+    override fun process(buf: FloatArray, frames: Int) {
+        if (ver != version) {
+            update()
+            ver = version
+        }
+        tap.push(buf, frames)
+        for (i in 0 until frames) {
+            var l = buf[i * 2]
+            var r = buf[i * 2 + 1]
+            for (k in 0 until 4) {
+                if (on[k]) {
+                    l = bl[k].tick(l)
+                    r = br[k].tick(r)
+                }
+            }
+            buf[i * 2] = l * gain
+            buf[i * 2 + 1] = r * gain
+        }
+    }
+
+    override fun reset() {
+        for (b in bl) b.clear()
+        for (b in br) b.clear()
+    }
+}
+
+// ---- Filter ----
+
+/** A high-pass and a low-pass in one. Each side is off while its knob sits at the far end. */
+class FilterFx : RtEffect(RtFx.FILT, DEFS) {
+    companion object {
+        val DEFS = listOf(
+            ParamDef("hp", "High-pass", 20f, 2000f, 20f, "Hz", log = true),
+            ParamDef("lp", "Low-pass", 200f, 20000f, 20000f, "Hz", log = true),
+            ParamDef("res", "Resonance", 0.5f, 4f, 0.71f, "", 0.01f, 2),
+            ParamDef("steep", "Steeper slope (24 dB per octave)", 0f, 1f, 0f, toggle = true)
+        )
+    }
+
+    private val hpL = Array(2) { Biquad() }
+    private val hpR = Array(2) { Biquad() }
+    private val lpL = Array(2) { Biquad() }
+    private val lpR = Array(2) { Biquad() }
+    private var ver = -1
+    private var useHp = false
+    private var useLp = false
+    private var stages = 1
+
+    private fun update() {
+        val q = get("res").toDouble()
+        useHp = get("hp") > 20.5f
+        useLp = get("lp") < 19990f
+        stages = if (get("steep") >= 0.5f) 2 else 1
+        for (k in 0 until 2) {
+            hpL[k].highPass(get("hp").toDouble(), q)
+            hpR[k].highPass(get("hp").toDouble(), q)
+            lpL[k].lowPass(get("lp").toDouble(), q)
+            lpR[k].lowPass(get("lp").toDouble(), q)
+        }
+    }
+
+    override fun process(buf: FloatArray, frames: Int) {
+        if (ver != version) {
+            update()
+            ver = version
+        }
+        if (!useHp && !useLp) return
+        for (i in 0 until frames) {
+            var l = buf[i * 2]
+            var r = buf[i * 2 + 1]
+            for (k in 0 until stages) {
+                if (useHp) {
+                    l = hpL[k].tick(l)
+                    r = hpR[k].tick(r)
+                }
+                if (useLp) {
+                    l = lpL[k].tick(l)
+                    r = lpR[k].tick(r)
+                }
+            }
+            buf[i * 2] = l
+            buf[i * 2 + 1] = r
+        }
+    }
+
+    override fun reset() {
+        for (b in hpL) b.clear()
+        for (b in hpR) b.clear()
+        for (b in lpL) b.clear()
+        for (b in lpR) b.clear()
+    }
+}
+
+// ---- Delay ----
+
+/** An echo with feedback. Tone darkens each repeat, and ping-pong bounces the repeats between the sides. */
+class DelayFx : RtEffect(RtFx.DELAY, DEFS) {
+    companion object {
+        val DEFS = listOf(
+            ParamDef("time", "Time", 1f, 2000f, 350f, "ms"),
+            ParamDef("feedback", "Feedback", 0f, 95f, 35f, "%"),
+            ParamDef("tone", "Tone", 500f, 20000f, 6000f, "Hz", log = true),
+            ParamDef("mix", "Mix", 0f, 100f, 30f, "%"),
+            ParamDef("pingpong", "Ping-pong (bounce between left and right)", 0f, 1f, 0f, toggle = true)
+        )
+    }
+
+    private val size = 2 * SR + 4
+    private val bufL = FloatArray(size)
+    private val bufR = FloatArray(size)
+    private var wi = 0
+    private var cur = -1f
+    private var lpL = 0f
+    private var lpR = 0f
+
+    override fun reset() {
+        java.util.Arrays.fill(bufL, 0f)
+        java.util.Arrays.fill(bufR, 0f)
+        wi = 0
+        cur = -1f
+        lpL = 0f
+        lpR = 0f
+    }
+
+    override fun process(buf: FloatArray, frames: Int) {
+        val target = (get("time") * 0.001f * SR).coerceIn(1f, (size - 3).toFloat())
+        if (cur < 0f) cur = target
+        val fb = get("feedback") / 100f
+        val mix = get("mix") / 100f
+        val ping = get("pingpong") >= 0.5f
+        val a = 1f - exp(-2.0 * PI * get("tone") / SR).toFloat()
+        for (i in 0 until frames) {
+            // The time glides to its new value, so turning the knob does not click.
+            cur += (target - cur) * 0.0015f
+            var rp = wi - cur.toDouble()
+            if (rp < 0.0) rp += size
+            val i0 = rp.toInt()
+            val fr = (rp - i0).toFloat()
+            val i1 = if (i0 + 1 >= size) 0 else i0 + 1
+            val dl = bufL[i0] + (bufL[i1] - bufL[i0]) * fr
+            val dr = bufR[i0] + (bufR[i1] - bufR[i0]) * fr
+            lpL += a * (dl - lpL)
+            lpR += a * (dr - lpR)
+            if (lpL > -1e-18f && lpL < 1e-18f) lpL = 0f
+            if (lpR > -1e-18f && lpR < 1e-18f) lpR = 0f
+            val inL = buf[i * 2]
+            val inR = buf[i * 2 + 1]
+            if (ping) {
+                bufL[wi] = (inL + inR) * 0.5f + lpR * fb
+                bufR[wi] = lpL * fb
+            } else {
+                bufL[wi] = inL + lpL * fb
+                bufR[wi] = inR + lpR * fb
+            }
+            wi++
+            if (wi >= size) wi = 0
+            buf[i * 2] = inL * (1f - mix) + dl * mix
+            buf[i * 2 + 1] = inR * (1f - mix) + dr * mix
+        }
+    }
+}
+
+// ---- Noise Gate ----
+
+/** Turns the sound down when it falls under the threshold. A short lookahead lets the gate open before a hit. */
+class GateFx : DynEffect(RtFx.GATE, DEFS) {
+    companion object {
+        val DEFS = listOf(
+            ParamDef("threshold", "Threshold", -80f, 0f, -45f, "dB"),
+            ParamDef("floor", "Floor", -80f, 0f, -60f, "dB"),
+            ParamDef("attack", "Attack", 0.1f, 100f, 2f, "ms", 0.1f, 1),
+            ParamDef("hold", "Hold", 0f, 500f, 50f, "ms", 5f),
+            ParamDef("release", "Release", 5f, 2000f, 150f, "ms", 5f)
+        )
+        private const val LOOK_MS = 2f
+        /** The gate closes this many dB under the threshold, so a level hovering at the threshold does not chatter. */
+        private const val HYST_DB = 4f
+    }
+
+    private val delay = LookDelay(SR / 100 + 2)
+    private var isOpen = false
+    private var holdLeft = 0
+    private var gain = 1f
+    private var primed = false
+
+    override fun reset() {
+        delay.clear()
+        isOpen = false
+        holdLeft = 0
+        primed = false
+    }
+
+    override fun process(buf: FloatArray, frames: Int) {
+        val thr = get("threshold")
+        val closeThr = thr - HYST_DB
+        val floorG = dbToLin(get("floor"))
+        val atk = exp(-1.0 / (max(0.01f, get("attack")) * 0.001 * SR)).toFloat()
+        val rel = exp(-1.0 / (max(0.01f, get("release")) * 0.001 * SR)).toFloat()
+        val holdN = (get("hold") * 0.001f * SR).toInt()
+        val n = (LOOK_MS * 0.001f * SR).toInt()
+        if (!primed) {
+            gain = floorG
+            primed = true
+        }
+        for (i in 0 until frames) {
+            val l = buf[i * 2]
+            val r = buf[i * 2 + 1]
+            val lvl = linToDb(max(abs(l), abs(r)))
+            if (isOpen) {
+                if (lvl < closeThr) {
+                    if (holdLeft > 0) holdLeft-- else isOpen = false
+                } else {
+                    holdLeft = holdN
+                }
+            } else if (lvl > thr) {
+                isOpen = true
+                holdLeft = holdN
+            }
+            val target = if (isOpen) 1f else floorG
+            val coef = if (target > gain) atk else rel
+            gain = coef * gain + (1f - coef) * target
+            delay.push(l, r, n)
+            val ol = delay.l * gain
+            val orr = delay.r * gain
+            buf[i * 2] = ol
+            buf[i * 2 + 1] = orr
+            track(l, r, ol, orr, linToDb(gain))
+        }
+        flushHist()
+    }
+}
+
+// ---- Analyzer ----
+
+/** Passes the sound through untouched and lets its window show the spectrum and the waveform. */
+class AnalyzerFx : RtEffect(RtFx.ANALYZER, DEFS) {
+    companion object {
+        val DEFS = listOf(
+            ParamDef("smooth", "Smoothing", 0f, 95f, 60f, "%"),
+            ParamDef("tilt", "Tilt", 0f, 6f, 3f, "dB/oct", 0.5f, 1),
+            ParamDef("peak", "Peak hold line", 0f, 1f, 1f, toggle = true),
+            ParamDef("log", "Log frequency scale", 0f, 1f, 1f, toggle = true)
+        )
+    }
+
+    val tap = SpectrumTap()
+
+    override fun process(buf: FloatArray, frames: Int) {
+        tap.push(buf, frames)
+    }
+
+    override fun reset() {}
+}
+
 object RtFx {
     const val BASS = "bass_treble"
     const val COMP = "compressor"
     const val LIM = "limiter"
     const val REV = "reverb"
+    const val EQ = "equalizer"
+    const val FILT = "filter"
+    const val GATE = "noise_gate"
+    const val DELAY = "delay"
+    const val ANALYZER = "analyzer"
 
     /** The standard group in the Add effect menu, in menu order. */
-    val STANDARD = listOf(BASS to "Bass and Treble", COMP to "Compressor", LIM to "Limiter", REV to "Reverb")
+    val STANDARD = listOf(BASS to "Bass and Treble", COMP to "Compressor", LIM to "Limiter", REV to "Reverb",
+        EQ to "Equalizer", FILT to "Filter", GATE to "Noise Gate", DELAY to "Delay",
+        ANALYZER to "Analyzer"
+    )
 
     fun create(type: String): RtEffect? = when (type) {
         BASS -> BassTrebleFx()
         COMP -> CompressorFx()
         LIM -> LimiterFx()
         REV -> ReverbFx()
+        EQ -> EqFx()
+        FILT -> FilterFx()
+        GATE -> GateFx()
+        DELAY -> DelayFx()
+        ANALYZER -> AnalyzerFx()
         else -> null
     }
 

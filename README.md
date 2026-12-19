@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/logo.jpg" alt="Concerto logo" width="120">
+</p>
+
 <h1 align="center">Concerto</h1>
 
 <p align="center">
@@ -20,11 +24,21 @@ It is written in plain Kotlin with Android Views and Canvas and has **no third-p
 > [!WARNING]
 > Concerto is an early release by one developer. Expect rough edges, and please report what you find on the [issue tracker](https://github.com/UrnedKsueh/Concerto/issues).
 
-<!-- Screenshots: put images in docs/images and add a table here, for example
-| Timeline | Effects | Step Sequencer |
-|---|---|---|
-| ![](docs/images/timeline.png) | ![](docs/images/effects.png) | ![](docs/images/stepseq.png) |
--->
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/phone-timeline.jpg" width="170"><br><sub>Timeline</sub></td>
+    <td align="center"><img src="docs/images/phone-menu.jpg" width="170"><br><sub>Menu</sub></td>
+    <td align="center"><img src="docs/images/phone-add-track.jpg" width="170"><br><sub>Add track</sub></td>
+    <td align="center"><img src="docs/images/phone-browser.jpg" width="170"><br><sub>Browser</sub></td>
+  </tr>
+</table>
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/tablet-home.jpg" width="380"><br><sub>Home on a tablet</sub></td>
+    <td align="center"><img src="docs/images/tablet-project.jpg" width="380"><br><sub>Project on a tablet</sub></td>
+  </tr>
+</table>
 
 ## Install
 
@@ -43,11 +57,11 @@ To update, install the newer APK over the old one. Your projects are separate fi
 - **Editing**: cut, copy, paste, split, join, trim, silence, fades, group clips, labels and 50 steps of undo and redo.
 - **Mono and stereo tracks** with volume, pan, mute, solo, colour, sample format and sample rate.
 - **30+ effects**: compressor, limiter, EQ, filters, reverb, delay, noise reduction, pitch and tempo tools, and more.
-- **Live effects**: non-destructive chains per track and on the master, with presets and level graphs.
+- **Live effects**: non-destructive chains per track and on the master, with presets, level graphs, a draggable Equalizer and a live spectrum Analyzer.
 - **Generators**: a built-in [Step Sequencer](docs/GENERATORS.md) with drums and your own sounds, plus tones, noise, sweeps and clicks.
 - **Analysis**: spectrogram, RMS measurement, tempo estimate and automatic sound marking.
 - **Projects**: one `.cnp` file per project, with autosave and crash recovery.
-- **Export**: WAV at 16-bit, 24-bit or 32-bit float, with track tags.
+- **Export**: WAV at 16-bit, 24-bit or 32-bit float, with track tags. Export one mix, one file per track (stems), or just the selection, at 44.1 or 48 kHz, with optional normalizing and dither.
 - **Plugins**: add your own effects and generators as ordinary Android apps. See [PLUGINS.md](PLUGINS.md).
 - **Workspaces**: Simple, Full and Studio layouts, or make your own.
 
@@ -68,7 +82,7 @@ Want to make sound from scratch? Open **Generate > Step Sequencer**, write a pat
 No. It has no accounts and does not request the internet permission. The only permission it asks for is the microphone, and only when you record. (On Android 9 and older it can also ask for storage, to save exports to your Music folder.)
 
 **Where are my projects and exports?**
-Projects are saved wherever you choose in Android's file picker. Exported WAV files go where you pick too. The Step Sequencer only writes to `Music/Concerto Step Sequencer` when you tap Save WAV. **Send** does not leave any files behind.
+Projects are saved wherever you choose in Android's file picker. Exported WAV files go where you pick too, and stems go into a folder you pick. The Step Sequencer only writes to `Music/Concerto Step Sequencer` when you tap Save WAV. **Send** does not leave any files behind.
 
 **Why does Android warn me when I install the APK?**
 Android does that for any app that does not come from a store. Check that you downloaded it from this repository's releases.

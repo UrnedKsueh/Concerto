@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
@@ -73,6 +74,7 @@ fun autoIcon(label: String): Int {
         has("invert") -> R.drawable.ic_reverse
         has("pop remover", "peak rebuild", "repair", "noise reduction", "noise gate") -> R.drawable.ic_eraser
         has("vocal", "voice") -> R.drawable.ic_mic
+        l == "analyzer" -> R.drawable.ic_spectral
         l.startsWith("analyze") || l.startsWith("analyse") -> R.drawable.ic_search
         l.startsWith("delete") || l.startsWith("remove") || l.startsWith("clear") || l.startsWith("revert") -> R.drawable.ic_trash
         l.startsWith("move track to top") -> R.drawable.ic_to_top
@@ -211,7 +213,13 @@ class DeskMenus(private val ctx: Context) {
     fun show(anchor: View, items: List<MItem>, above: Boolean = false) {
         dismiss()
         big = false
-        val pop = popup(items, true)
+        // A menu that is taller than the room it has scrolls instead of running off the screen.
+        val win = Rect()
+        anchor.getWindowVisibleDisplayFrame(win)
+        val loc = IntArray(2)
+        anchor.getLocationOnScreen(loc)
+        val room = if (above) loc[1] - win.top - dp(8) else win.bottom - (loc[1] + anchor.height) - dp(8)
+        val pop = popup(items, true, maxOf(room, dp(160)))
         main = pop
         pop.setOnDismissListener {
             side?.dismiss()
@@ -259,17 +267,28 @@ class DeskMenus(private val ctx: Context) {
 
     private fun openSide(row: View, items: List<MItem>) {
         side?.dismiss()
-        val pop = popup(items, false)
+        // The list opens beside its row. When it would run off the bottom of the screen it slides up to fit,
+        // and when it is taller than the whole screen it scrolls.
+        val win = Rect()
+        row.getWindowVisibleDisplayFrame(win)
+        val loc = IntArray(2)
+        row.getLocationOnScreen(loc)
+        val margin = dp(8)
+        val pop = popup(items, false, win.height() - 2 * margin)
         pop.isOutsideTouchable = false
         side = pop
-        pop.showAsDropDown(row, row.width - dp(4), -row.height - dp(3))
+        val h = lastHeight
+        var shift = loc[1] + h - (win.bottom - margin)
+        if (shift < 0) shift = 0
+        if (loc[1] - shift < win.top + margin) shift = loc[1] - (win.top + margin)
+        pop.showAsDropDown(row, row.width - dp(4), -row.height - dp(3) - shift)
         pop.pop(true)
     }
 
     private var iconIdx = 0
     private var rowIdx = 0
 
-    private fun popup(items: List<MItem>, focusable: Boolean): PopupWindow {
+    private fun popup(items: List<MItem>, focusable: Boolean, maxHeight: Int = ctx.resources.displayMetrics.heightPixels - dp(110)): PopupWindow {
         iconIdx = 0
         rowIdx = 0
         val col = LinearLayout(ctx).apply {
@@ -294,7 +313,7 @@ class DeskMenus(private val ctx: Context) {
         w = minOf(w, dp(MAX_W), ctx.resources.displayMetrics.widthPixels - dp(16))
         // A long list (the time formats) scrolls when it is taller than the screen.
         col.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
-        val maxH = ctx.resources.displayMetrics.heightPixels - dp(110)
+        val maxH = maxHeight
         val tall = col.measuredHeight > maxH
         lastHeight = if (tall) maxH else col.measuredHeight
         val content: View = if (tall) ScrollView(ctx).apply { addView(col) } else col

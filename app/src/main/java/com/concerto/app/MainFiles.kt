@@ -21,6 +21,7 @@ import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.text.InputType
 import android.text.TextUtils
@@ -252,11 +253,18 @@ internal fun MainActivity.resetView() {
 internal fun MainActivity.showTab() {
     val home = homeView ?: return
     val pane = projectPane ?: return
-    pane.visibility = if (homeShown) View.GONE else View.VISIBLE
+    // On a phone the editor stays laid out behind the Projects page, so it keeps its size for zooming to fit.
+    pane.visibility = if (homeShown) (if (timeline.desk) View.GONE else View.INVISIBLE) else View.VISIBLE
     for (w in fxWindows) w.view.visibility = if (homeShown) View.GONE else View.VISIBLE
     home.visibility = if (homeShown) View.VISIBLE else View.GONE
     tabsBar?.homeActive = homeShown
-    if (homeShown) home.setItems(Recents.list(this))
+    if (homeShown) {
+        if (!timeline.desk) {
+            val open = projectUri != null || project.tracks.isNotEmpty()
+            home.setCurrent(if (open) projectName else null, projectUri?.toString())
+        }
+        home.setItems(Recents.list(this))
+    }
     // Fade the page that just appeared in, with a small rise.
     val shown: View = if (homeShown) home else pane
     shown.alpha = 0f
@@ -397,29 +405,64 @@ internal fun MainActivity.exportWav() {
     }
     if (!prefs.showExportDialog) {
         exportFmt = suggestedBits()
-        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "audio/wav"
-            putExtra(Intent.EXTRA_TITLE, projectName + ".wav")
-        }, MainActivity.REQ_EXPORT)
+        exportRate = SR
+        exportNormalize = false
+        exportDither = null
+        exportStartF = 0L
+        exportEndF = WavExport.frames(project)
+        pickExportFile(projectName + ".wav")
         return
     }
-    val items = arrayOf("16-bit PCM", "24-bit PCM", "32-bit float")
-    var pick = suggestedBits()
-    dlgBuilder(this).setTitle("Export WAV")
-        .setSingleChoiceItems(items, pick) { _, i -> pick = i }
-        .setPositiveButton("Export") { _, _ ->
-            exportFmt = pick
-            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "audio/wav"
-                putExtra(Intent.EXTRA_TITLE, projectName + ".wav")
-            }
-            startActivityForResult(intent, MainActivity.REQ_EXPORT)
-        }
-        .setNegativeButton("Cancel", null)
-        .show()
+    val stems = project.tracks.count { !it.isLabel && it.clips.isNotEmpty() }
+    showExportDialog(this, timeline.hasRange, suggestedBits(), stems, SR, DITHER_MODE > 0) { c -> startExport(c) }
 }
+
+private fun MainActivity.pickExportFile(name: String) {
+    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "audio/wav"
+        putExtra(Intent.EXTRA_TITLE, name)
+    }, MainActivity.REQ_EXPORT)
+}
+
+private fun MainActivity.startExport(c: ExportChoice) {
+    exportFmt = c.bits
+    exportMuted = c.includeMuted
+    exportRate = c.rate
+    exportNormalize = c.normalize
+    // Dither only applies to 16-bit files. When it is switched on, Preferences decides the kind, and triangular is the fallback.
+    exportDither = if (c.bits != 0) null else if (!c.dither) 0 else if (DITHER_MODE > 0) DITHER_MODE else 2
+    val all = WavExport.frames(project)
+    when (c.mode) {
+        ExportChoice.STEMS -> {
+            exportStartF = 0L
+            exportEndF = all
+            try {
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), MainActivity.REQ_EXPORT_STEMS)
+            } catch (e: Exception) {
+                toast("No file manager can pick a folder.")
+            }
+        }
+        ExportChoice.SELECTION -> {
+            exportStartF = (timeline.selStart * SR).toLong().coerceIn(0L, all)
+            exportEndF = (timeline.selEnd * SR).toLong().coerceIn(0L, all)
+            if (exportEndF <= exportStartF) {
+                toast("The selection has no sound in it.")
+                return
+            }
+            pickExportFile(projectName + " (selection).wav")
+        }
+        else -> {
+            exportStartF = 0L
+            exportEndF = all
+            pickExportFile(projectName + ".wav")
+        }
+    }
+}
+
+/** A name that is safe as a file name on any storage. */
+internal fun safeFileName(raw: String, fallback: String): String =
+    raw.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]"), "_").trim().take(80).ifEmpty { fallback }
 
 /** The export format to preselect: the Preferences choice, but never more precise than the tracks themselves. */
 internal fun MainActivity.suggestedBits(): Int {
@@ -487,30 +530,164 @@ internal fun MainActivity.findPlugins() {
     showFindPlugins(this, { openManagePlugins() }) { }
 }
 
+private fun exportRateText(rate: Int): String = when (rate) {
+    44100 -> "44.1 kHz"
+    48000 -> "48 kHz"
+    else -> "$rate Hz"
+}
+
+private fun exportBitsText(fmt: Int): String = when (fmt) {
+    0 -> "16-bit"
+    1 -> "24-bit"
+    else -> "32-bit float"
+}
+
+private fun exportLengthText(frames: Long): String {
+    val s = (frames.toDouble() / SR).toInt()
+    return (s / 60).toString() + ":" + (s % 60).toString().padStart(2, '0')
+}
+
+private fun MainActivity.exportOptions() = ExportOptions(fmt = exportFmt, rate = exportRate, normalize = exportNormalize, dither = exportDither)
+
+private fun MainActivity.shareWavs(uris: List<Uri>) {
+    try {
+        val intent = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+        else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        intent.type = "audio/wav"
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(intent, "Share"))
+    } catch (e: Exception) {
+        toast("No app can take the file.")
+    }
+}
+
+private fun MainActivity.viewUri(uri: Uri, type: String) {
+    try {
+        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    } catch (e: Exception) {
+        toast("No app can open it.")
+    }
+}
+
 internal fun MainActivity.exportTo(uri: Uri) {
     engine.stop()
-    val fmt = exportFmt
-    showBusy("Exporting 0%")
+    val opts = exportOptions()
+    val from = exportStartF
+    val to = exportEndF
+    val cancel = java.util.concurrent.atomic.AtomicBoolean(false)
+    val progress = showExportProgress(this, "Exporting") { cancel.set(true) }
+    busyDialog = progress.window
     Thread {
         var ok = false
+        var cancelled = false
         var last = -1
         try {
             val out = contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
             out.use {
-                WavExport.writeFormat(project, it, fmt) { f ->
+                WavExport.writeWith(project, it, opts.copy(cancel = cancel), from, to, null) { f ->
                     val pct = (f * 100).toInt()
                     if (pct != last) {
                         last = pct
-                        runOnUiThread { busyDialog?.setMessage("Exporting " + pct + "%") }
+                        val msg = if (opts.normalize && f < 0.5) "Finding the loudest peak..." else "Exporting " + pct + "%"
+                        runOnUiThread { progress.set(msg, f) }
                     }
                 }
             }
             ok = true
+        } catch (e: java.util.concurrent.CancellationException) {
+            cancelled = true
+        } catch (e: Throwable) {
+        }
+        // A file that was stopped or failed part way is not worth keeping.
+        if (!ok) {
+            try {
+                DocumentsContract.deleteDocument(contentResolver, uri)
+            } catch (e: Throwable) {
+            }
+        }
+        runOnUiThread {
+            hideBusy()
+            if (ok) {
+                val msg = exportLengthText(to - from) + " of audio, saved as " + exportRateText(opts.rate) + ", " + exportBitsText(opts.fmt) + "."
+                showExportDone(this, msg, { shareWavs(listOf(uri)) }, "Open", { viewUri(uri, "audio/wav") })
+            } else {
+                toast(if (cancelled) "Export cancelled." else "Couldn’t export the WAV file.")
+            }
+        }
+    }.start()
+}
+
+/** Writes one WAV file per track into the folder the person picked. */
+internal fun MainActivity.exportStems(tree: Uri) {
+    val tracks = project.tracks.filter { !it.isLabel && it.clips.isNotEmpty() && (exportMuted || !it.mute) }
+    if (tracks.isEmpty()) {
+        toast("There are no tracks to export.")
+        return
+    }
+    engine.stop()
+    val opts = exportOptions()
+    val total = WavExport.frames(project)
+    val cancel = java.util.concurrent.atomic.AtomicBoolean(false)
+    val progress = showExportProgress(this, "Exporting tracks") { cancel.set(true) }
+    busyDialog = progress.window
+    Thread {
+        val saved = ArrayList<Uri>()
+        var cancelled = false
+        try {
+            val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            val used = HashSet<String>()
+            for ((k, t) in tracks.withIndex()) {
+                if (cancel.get()) {
+                    cancelled = true
+                    break
+                }
+                val base = safeFileName(t.name, "Track " + (k + 1))
+                var name = base
+                var n = 2
+                while (!used.add(name.lowercase())) {
+                    name = base + " (" + n + ")"
+                    n++
+                }
+                var doc: Uri? = null
+                var last = -1
+                try {
+                    doc = DocumentsContract.createDocument(contentResolver, parent, "audio/wav", "$name.wav") ?: throw IOException()
+                    val out = contentResolver.openOutputStream(doc, "wt") ?: throw IOException()
+                    out.use {
+                        WavExport.writeWith(project, it, opts.copy(cancel = cancel), 0L, total, t) { f ->
+                            val pct = (f * 100).toInt()
+                            if (pct != last) {
+                                last = pct
+                                val overall = (k + f) / tracks.size
+                                runOnUiThread { progress.set("Exporting " + (k + 1) + " of " + tracks.size + ", " + pct + "%", overall) }
+                            }
+                        }
+                    }
+                    saved.add(doc)
+                } catch (e: java.util.concurrent.CancellationException) {
+                    cancelled = true
+                    if (doc != null) try { DocumentsContract.deleteDocument(contentResolver, doc) } catch (x: Throwable) { }
+                    break
+                } catch (e: Throwable) {
+                    if (doc != null) try { DocumentsContract.deleteDocument(contentResolver, doc) } catch (x: Throwable) { }
+                }
+            }
         } catch (e: Throwable) {
         }
         runOnUiThread {
             hideBusy()
-            toast(if (ok) "Exported" else "Couldn’t export the WAV file.")
+            val count = saved.size
+            val files = if (count == 1) "1 file" else "$count files"
+            if (cancelled) {
+                toast(if (count == 0) "Export cancelled." else "Export cancelled. $files had already been saved.")
+            } else if (count == 0) {
+                toast("Couldn’t export the files.")
+            } else {
+                val note = if (count < tracks.size) " Some tracks could not be written." else ""
+                val msg = "Saved $files, " + exportLengthText(total) + " each, as " + exportRateText(opts.rate) + ", " + exportBitsText(opts.fmt) + "." + note
+                val folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+                showExportDone(this, msg, { shareWavs(saved) }, "Open folder", { viewUri(folder, DocumentsContract.Document.MIME_TYPE_DIR) })
+            }
         }
     }.start()
 }
@@ -526,21 +703,26 @@ internal fun MainActivity.displayName(uri: android.net.Uri): String {
 
 internal fun MainActivity.restoreAutosave() {
     if (!autosave.exists()) return
+    // The recovery prompt counts as a start-up prompt until it is answered, so What's new waits for it.
+    promptsPending++
     Thread {
         val loaded = try { autosave.load() } catch (e: Throwable) { null }
         runOnUiThread {
             if (loaded == null) {
                 autosave.clear()
+                promptDone()
             } else if (project.revision == 0 && !isFinishing && !isDestroyed) {
                 // Wait for the start animation to finish, so the prompt does not cover the logo.
                 SplashView.whenDone {
                     if (!isFinishing && !isDestroyed) {
                         askRestore(
-                            onYes = { restoreFrom(loaded) },
-                            onNo = { autosave.clear() }
+                            onYes = { restoreFrom(loaded); promptDone() },
+                            onNo = { autosave.clear(); promptDone() }
                         )
                     }
                 }
+            } else {
+                promptDone()
             }
         }
     }.start()

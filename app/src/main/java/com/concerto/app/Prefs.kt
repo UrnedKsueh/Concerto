@@ -49,6 +49,11 @@ class Prefs(ctx: Context) {
         get() = ui.getBoolean("setupDone", false)
         set(v) { ui.edit().putBoolean("setupDone", v).apply() }
 
+    /** The version code whose What's new page was last shown. Kept in the "ui" file like [setupDone]. 0 means never. */
+    var whatsNewSeen: Int
+        get() = ui.getInt("whatsNewSeen", 0)
+        set(v) { ui.edit().putInt("whatsNewSeen", v).apply() }
+
     /** True once the first-use tour has been seen or skipped. Kept in the "ui" file like [setupDone]. */
     var tourDone: Boolean
         get() = ui.getBoolean("tourDone", false)

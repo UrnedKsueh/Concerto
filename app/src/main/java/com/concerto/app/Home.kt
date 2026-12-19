@@ -9,12 +9,14 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
+import android.os.Build
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -31,6 +33,12 @@ private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
 class RecentProject(val uri: String, val name: String, val time: Long)
+
+/** Marks the card for the project that is open right now, which is not one of the saved recents. */
+private const val CURRENT = "\u0000current"
+
+/** Marks the card that opens a project from anywhere on the device. */
+private const val OPEN = "\u0000open"
 
 object Recents {
     private const val PREFS = "recents"
@@ -69,7 +77,12 @@ object Recents {
     }
 }
 
-class HomeView(ctx: Context) : LinearLayout(ctx) {
+/**
+ * The Projects page. The wide layout has a side list and a grid, and the [compact] layout is a single column for phones,
+ * with the New and Open buttons along the bottom.
+ */
+class HomeView(ctx: Context, private val compact: Boolean = false) : LinearLayout(ctx) {
+    var onResume: (() -> Unit)? = null
     var onNew: (() -> Unit)? = null
     var onOpenOther: (() -> Unit)? = null
     var onOpen: ((RecentProject) -> Unit)? = null
@@ -84,13 +97,51 @@ class HomeView(ctx: Context) : LinearLayout(ctx) {
     private var grid = true
     private var query = ""
     private var cols = 0
+    private var current: String? = null
+    private var currentUri: String? = null
 
     init {
-        orientation = LinearLayout.HORIZONTAL
         setBackgroundColor(C.BG)
-        addView(sidebar(), lp(dp(236), MATCH))
-        addView(View(ctx).apply { setBackgroundColor(C.LINE) }, lp(1, MATCH))
-        addView(main(), lp(0, MATCH, 1f))
+        if (compact) {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            addView(main(), lp(MATCH, MATCH))
+            // The page draws under the system bars, so it pads for them itself.
+            setOnApplyWindowInsetsListener { v, ins ->
+                val l: Int
+                val t: Int
+                val r: Int
+                val b: Int
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val i = ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+                    l = i.left; t = i.top; r = i.right; b = i.bottom
+                } else {
+                    @Suppress("DEPRECATION")
+                    l = ins.systemWindowInsetLeft
+                    @Suppress("DEPRECATION")
+                    t = ins.systemWindowInsetTop
+                    @Suppress("DEPRECATION")
+                    r = ins.systemWindowInsetRight
+                    @Suppress("DEPRECATION")
+                    b = ins.systemWindowInsetBottom
+                }
+                v.setPadding(l, t, r, b)
+                post { render() }
+                ins
+            }
+        } else {
+            orientation = LinearLayout.HORIZONTAL
+            addView(sidebar(), lp(dp(236), MATCH))
+            addView(View(ctx).apply { setBackgroundColor(C.LINE) }, lp(1, MATCH))
+            addView(main(), lp(0, MATCH, 1f))
+        }
+    }
+
+    /** The project that is open right now, shown first so it is easy to go back to. Pass null when there is none. */
+    fun setCurrent(name: String?, uri: String?) {
+        current = name
+        currentUri = uri
+        render()
     }
 
     fun setItems(next: List<RecentProject>) {
@@ -148,15 +199,15 @@ class HomeView(ctx: Context) : LinearLayout(ctx) {
     }
 
     private fun main(): View {
-        val pad = dp(40)
+        val pad = dp(if (compact) 20 else 40)
         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 
         val head = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(pad, dp(28), pad, 0)
+            orientation = if (compact) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            if (!compact) gravity = Gravity.CENTER_VERTICAL
+            setPadding(pad, dp(if (compact) 20 else 28), pad, 0)
         }
-        head.addView(text("Projects", 34f, C.TEXT, true), lp(0, WRAP, 1f))
+        val title = text("Projects", if (compact) 30f else 34f, C.TEXT, true)
         val search = EditText(context).apply {
             hint = "Search"
             setHintTextColor(C.DIM)
@@ -176,12 +227,18 @@ class HomeView(ctx: Context) : LinearLayout(ctx) {
                 }
             })
         }
-        head.addView(search, lp(dp(260), dp(40)))
+        if (compact) {
+            head.addView(title, lp(MATCH, WRAP))
+            head.addView(search, lp(MATCH, dp(44)).apply { topMargin = dp(14) })
+        } else {
+            head.addView(title, lp(0, WRAP, 1f))
+            head.addView(search, lp(dp(260), dp(40)))
+        }
         col.addView(head)
 
         val tabWrap = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, dp(24), pad, 0)
+            setPadding(pad, dp(if (compact) 16 else 24), pad, 0)
         }
         val tab = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         tab.addView(text("New & recent", 15f, C.TEXT, true))
@@ -215,15 +272,18 @@ class HomeView(ctx: Context) : LinearLayout(ctx) {
         scroll.addView(list, ViewGroup.LayoutParams(MATCH, WRAP))
         col.addView(scroll, lp(MATCH, 0, 1f))
 
-        col.addView(View(context).apply { setBackgroundColor(C.LINE) }, lp(MATCH, 1))
-        val foot = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(pad, dp(12), pad, dp(12))
+        // On a phone the New project and Open other cards sit in the list, so there is no button bar.
+        if (!compact) {
+            col.addView(View(context).apply { setBackgroundColor(C.LINE) }, lp(MATCH, 1))
+            val foot = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                setPadding(pad, dp(12), pad, dp(12))
+            }
+            foot.addView(button("New") { onNew?.invoke() }, lp(dp(120), dp(40)))
+            foot.addView(button("Open other...") { onOpenOther?.invoke() }, lp(dp(150), dp(40)).apply { marginStart = dp(16) })
+            col.addView(foot)
         }
-        foot.addView(button("New") { onNew?.invoke() }, lp(dp(120), dp(40)))
-        foot.addView(button("Open other...") { onOpenOther?.invoke() }, lp(dp(150), dp(40)).apply { marginStart = dp(16) })
-        col.addView(foot)
         return col
     }
 
@@ -234,30 +294,46 @@ class HomeView(ctx: Context) : LinearLayout(ctx) {
         listBtn.setColorFilter(if (grid) C.DIM else C.TEXT)
     }
 
+    private fun gap() = dp(if (compact) 16 else 24)
+
+    /** The width the cards share. */
+    private fun availW(): Int =
+        if (compact) (if (width > 0) width - paddingLeft - paddingRight else dp(400)) - dp(40)
+        else (if (width > 0) width else dp(1000)) - dp(236) - 1 - dp(80)
+
     private fun calcCols(): Int {
         val cardW = dp(200)
-        val gap = dp(24)
-        val avail = (if (width > 0) width else dp(1000)) - dp(236) - 1 - dp(80)
-        return max(1, (avail + gap) / (cardW + gap))
+        val gap = gap()
+        return max(if (compact) 2 else 1, (availW() + gap) / (cardW + gap))
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
-        if (grid && calcCols() != cols) post { render() }
+        if (compact) {
+            if (w != ow) post { render() }
+        } else if (grid && calcCols() != cols) post { render() }
     }
 
     private fun render() {
         list.removeAllViews()
         val q = query.lowercase()
-        val shown = if (q.isEmpty()) items else items.filter { it.name.lowercase().contains(q) }
-        if (grid) renderGrid(shown, q.isEmpty()) else renderList(shown)
+        val cur = current
+        // The open project is shown on its own, so it is left out of the saved list.
+        val base = if (compact && cur != null && currentUri != null) items.filter { it.uri != currentUri } else items
+        val matching = if (q.isEmpty()) base else base.filter { it.name.lowercase().contains(q) }
+        val shown = ArrayList<RecentProject>()
+        if (compact && cur != null && (q.isEmpty() || cur.lowercase().contains(q))) shown.add(RecentProject(CURRENT, cur, 0L))
+        shown.addAll(matching)
+        if (grid) renderGrid(shown, q.isEmpty()) else renderList(shown, q.isEmpty())
     }
 
     private fun renderGrid(shown: List<RecentProject>, withNew: Boolean) {
-        val gap = dp(24)
+        val gap = gap()
         cols = calcCols()
+        val cellW = if (compact) (availW() - gap * cols) / cols else dp(200)
         val cells = ArrayList<RecentProject?>()
         if (withNew) cells.add(null)
+        if (withNew && compact) cells.add(RecentProject(OPEN, "Open other...", 0L))
         cells.addAll(shown)
         if (cells.isEmpty()) {
             list.addView(empty())
@@ -265,26 +341,46 @@ class HomeView(ctx: Context) : LinearLayout(ctx) {
         }
         for (chunk in cells.chunked(cols)) {
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-            for (r in chunk) row.addView(card(r), lp(dp(200), WRAP).apply { marginEnd = gap })
+            for (r in chunk) row.addView(card(r), lp(cellW, WRAP).apply { marginEnd = gap })
             list.addView(row, lp(MATCH, WRAP).apply { bottomMargin = gap })
         }
     }
 
-    private fun renderList(shown: List<RecentProject>) {
+    /** A plain row for the list view, used for the New project and Open other actions on a phone. */
+    private fun actionRow(label: String, res: Int, onClick: () -> Unit) {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(12), 0)
+            background = ripple(null)
+            setOnClickListener { onClick() }
+        }
+        row.addView(icon(res, C.TEXT), lp(dp(22), dp(22)))
+        row.addView(text(label, 15f, C.TEXT, true), lp(0, WRAP, 1f).apply { marginStart = dp(16) })
+        list.addView(row, lp(MATCH, dp(56)))
+        list.addView(View(context).apply { setBackgroundColor(C.LINE) }, lp(MATCH, 1))
+    }
+
+    private fun renderList(shown: List<RecentProject>, withNew: Boolean) {
+        if (withNew && compact) {
+            actionRow("New project", R.drawable.ic_plus) { onNew?.invoke() }
+            actionRow("Open other...", R.drawable.ic_folder) { onOpenOther?.invoke() }
+        }
         if (shown.isEmpty()) {
-            list.addView(empty())
+            if (!(withNew && compact)) list.addView(empty())
             return
         }
         for (r in shown) {
+            val isCurrent = r.uri == CURRENT
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(12), 0, dp(12), 0)
                 background = ripple(null)
-                setOnClickListener { onOpen?.invoke(r) }
-                setOnLongClickListener { confirmForget(r); true }
+                setOnClickListener { if (isCurrent) onResume?.invoke() else onOpen?.invoke(r) }
+                if (!isCurrent) setOnLongClickListener { confirmForget(r); true }
             }
-            row.addView(icon(R.drawable.ic_file, C.DIM), lp(dp(22), dp(22)))
+            row.addView(icon(R.drawable.ic_file, if (isCurrent) C.ACC else C.DIM), lp(dp(22), dp(22)))
             row.addView(
                 text(r.name, 15f, C.TEXT).apply {
                     setSingleLine()
@@ -292,25 +388,32 @@ class HomeView(ctx: Context) : LinearLayout(ctx) {
                 },
                 lp(0, WRAP, 1f).apply { marginStart = dp(16) }
             )
-            row.addView(text(dates.format(Date(r.time)), 13f, C.DIM))
+            row.addView(text(if (isCurrent) "Open now" else dates.format(Date(r.time)), 13f, if (isCurrent) C.ACC else C.DIM))
             list.addView(row, lp(MATCH, dp(56)))
             list.addView(View(context).apply { setBackgroundColor(C.LINE) }, lp(MATCH, 1))
         }
     }
 
     private fun card(r: RecentProject?): View {
+        val isCurrent = r != null && r.uri == CURRENT
+        val isOpen = r != null && r.uri == OPEN
         val col = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = ripple(null)
-            setOnClickListener { if (r == null) onNew?.invoke() else onOpen?.invoke(r) }
-            if (r != null) setOnLongClickListener { confirmForget(r); true }
+            setOnClickListener {
+                if (r == null) onNew?.invoke()
+                else if (isOpen) onOpenOther?.invoke()
+                else if (isCurrent) onResume?.invoke()
+                else onOpen?.invoke(r)
+            }
+            if (r != null && !isCurrent && !isOpen) setOnLongClickListener { confirmForget(r); true }
         }
         val thumb = FrameLayout(context).apply {
-            background = if (r == null) round(0xFFE8EBEB.toInt(), 4) else round(C.PANEL, 4, C.LINE)
+            background = if (r == null) round(0xFFE8EBEB.toInt(), 4) else round(C.PANEL, 4, if (isCurrent) C.ACC else C.LINE)
         }
         val ic = icon(
-            if (r == null) R.drawable.ic_plus else R.drawable.ic_file,
-            if (r == null) 0xFF14171F.toInt() else C.DIM
+            if (r == null) R.drawable.ic_plus else if (isOpen) R.drawable.ic_folder else R.drawable.ic_file,
+            if (r == null) 0xFF14171F.toInt() else if (isCurrent) C.ACC else if (isOpen) C.TEXT else C.DIM
         )
         thumb.addView(ic, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
         col.addView(thumb, lp(MATCH, dp(120)))
@@ -322,8 +425,11 @@ class HomeView(ctx: Context) : LinearLayout(ctx) {
             },
             lp(MATCH, WRAP).apply { topMargin = dp(10) }
         )
-        if (r != null) {
-            col.addView(text(dates.format(Date(r.time)), 12f, C.DIM).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP))
+        if (r != null && !isOpen) {
+            col.addView(
+                text(if (isCurrent) "Open now" else dates.format(Date(r.time)), 12f, if (isCurrent) C.ACC else C.DIM).apply { gravity = Gravity.CENTER },
+                lp(MATCH, WRAP)
+            )
         }
         return col
     }

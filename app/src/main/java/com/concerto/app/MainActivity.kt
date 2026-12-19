@@ -87,6 +87,16 @@ class MainActivity : Activity() {
     internal var savedRevision = 0
     internal var afterSave: (() -> Unit)? = null
     internal var exportFmt = 0
+    internal var exportMuted = false
+    /** Start-up prompts that are open or about to open. What's new waits until there are none. */
+    internal var promptsPending = 0
+    internal var exportRate = SR
+    internal var exportNormalize = false
+    /** The 16-bit dither mode for this export, or null to follow Preferences. */
+    internal var exportDither: Int? = null
+    /** The frames to export, set when the export dialog is confirmed and read once the file is chosen. */
+    internal var exportStartF = 0L
+    internal var exportEndF = 0L
     internal var busyDialog: AlertDialog? = null
     internal var clipboard: List<Piece> = emptyList()
     private var loop = false
@@ -242,7 +252,51 @@ class MainActivity : Activity() {
         }
         offerCrashReport()
         // The first run pages. They wait until the window is laid out.
-        if (!prefs.setupDone) window.decorView.post { SplashView.whenDone { if (!isFinishing && !isDestroyed) showQuickSetup() } }
+        // A new install sees the Quick setup and the tour, so it has nothing to catch up on. Everyone else gets What's new once per update.
+        if (!prefs.setupDone) {
+            prefs.whatsNewSeen = appVersionCode(this)
+            window.decorView.post { SplashView.whenDone { if (!isFinishing && !isDestroyed) showQuickSetup() } }
+        }
+        window.decorView.post { SplashView.whenDone { scheduleWhatsNew() } }
+    }
+
+    /** Called when a start-up prompt closes. When the last one has closed, What's new gets its turn. */
+    internal fun promptDone() {
+        if (promptsPending > 0) promptsPending--
+        if (promptsPending == 0) scheduleWhatsNew()
+    }
+
+    private fun scheduleWhatsNew() {
+        if (prefs.setupDone && prefs.whatsNewSeen < appVersionCode(this)) {
+            window.decorView.postDelayed({ tryWhatsNew(0) }, 900)
+        }
+    }
+
+    /**
+     * Shows What's new once after an update, but only when nothing else is on screen. It never opens over the Quick setup,
+     * the tour, the crash recovery or crash report prompts, a busy window or a recording. If another prompt is up it waits,
+     * and [promptDone] tries again when that prompt closes.
+     */
+    private fun tryWhatsNew(attempt: Int) {
+        if (isFinishing || isDestroyed) return
+        val code = appVersionCode(this)
+        if (!prefs.setupDone || prefs.whatsNewSeen >= code) return
+        if (promptsPending > 0) return
+        if (!hasWindowFocus() || busyDialog != null || recorder.active) {
+            if (attempt < 6) window.decorView.postDelayed({ tryWhatsNew(attempt + 1) }, 1500)
+            return
+        }
+        val notes = WhatsNew.since(prefs.whatsNewSeen)
+        prefs.whatsNewSeen = code
+        promptsPending++
+        showWhatsNew(this, notes, { checkForUpdate() }) { promptDone() }
+    }
+
+    /** Help, What's new. Shows every release, whether or not it was seen before. */
+    internal fun showWhatsNewNow() {
+        if (promptsPending > 0) return
+        promptsPending++
+        showWhatsNew(this, WhatsNew.RELEASES, { checkForUpdate() }) { promptsPending = maxOf(0, promptsPending - 1) }
     }
 
     /** If the last run crashed and crash reports are on, offers to send the saved report by any mail or messaging app. */
@@ -252,8 +306,12 @@ class MainActivity : Activity() {
         if (!prefs.crashReports) { f.delete(); return }
         val text = try { f.readText() } catch (e: Exception) { f.delete(); return }
         f.delete()
+        promptsPending++
         window.decorView.post { SplashView.whenDone {
-            if (isFinishing || isDestroyed) return@whenDone
+            if (isFinishing || isDestroyed) {
+                promptsPending = 0
+                return@whenDone
+            }
             dlgBuilder(this).setTitle("Concerto closed unexpectedly")
                 .setMessage("Send the crash report to the developer? It holds the app version, device model and the error, and no audio.")
                 .setPositiveButton("Send") { _, _ ->
@@ -264,7 +322,9 @@ class MainActivity : Activity() {
                     }
                     try { startActivity(Intent.createChooser(send, "Send crash report")) } catch (e: Exception) { toast("No app can send it.") }
                 }
-                .setNegativeButton("Not now", null).show()
+                .setNegativeButton("Not now", null)
+                .setOnDismissListener { promptDone() }
+                .show()
         } }
     }
 
@@ -362,7 +422,6 @@ class MainActivity : Activity() {
         projectPane = null
         tabsBar = null
         menuBarView = null
-        if (!desk) homeShown = false
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             // Full screen: the layout draws right to the screen edge, under the camera cutout, so there is no
@@ -405,10 +464,25 @@ class MainActivity : Activity() {
             // The phone menu draws over everything, so the layout sits in a frame it can add to.
             val host = FrameLayout(this)
             host.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            // The phone opens on the Projects page, drawn over the editor until a project is opened or started.
+            val home = HomeView(this, compact = true).apply {
+                onNew = { guardUnsaved { newProject() } }
+                onOpenOther = { guardUnsaved { openProject() } }
+                onOpen = { r -> guardUnsaved { loadProject(Uri.parse(r.uri)) } }
+                onResume = { showProject() }
+                onForget = { r ->
+                    Recents.remove(this@MainActivity, r.uri)
+                    setItems(Recents.list(this@MainActivity))
+                }
+            }
+            homeView = home
+            projectPane = root
+            host.addView(home, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             phoneHost = host
             fxWindows.clear()
             fxOverlay = host
             setContentView(host)
+            showTab()
         }
         refreshUi()
     }
@@ -721,7 +795,18 @@ class MainActivity : Activity() {
         DialItem("Pan only", R.drawable.ic_hand, on = timeline.panOnly, action = { togglePan() }),
         DialItem("Loop region", R.drawable.ic_loop, on = loop, action = { toggleLoop() }),
         DialItem("Split at playhead", R.drawable.ic_split, action = { split() }),
-        DialItem("Import audio", R.drawable.ic_import, action = { importFile() })
+        DialItem("Import audio", R.drawable.ic_import, action = { importFile() }),
+        DialItem("Help", R.drawable.ic_info, children = { helpDial() })
+    )
+
+    /** The phone's Help list, the same entries as the Help menu on a tablet. */
+    private fun helpDial(): List<DialItem> = listOf(
+        DialItem("What's new", R.drawable.ic_spark, action = { showWhatsNewNow() }),
+        DialItem("Check for update", R.drawable.ic_cloud, action = { checkForUpdate() }),
+        DialItem("Quick setup", R.drawable.ic_gear, action = { showQuickSetup() }),
+        DialItem("Take the tour", R.drawable.ic_book, action = { startTour() }),
+        DialItem("About Concerto", R.drawable.ic_info, action = { showAbout() }),
+        DialItem("Performance report", R.drawable.ic_bars, action = { showPerfReport() })
     )
 
     private fun fileDial(): List<DialItem>? {
@@ -731,6 +816,7 @@ class MainActivity : Activity() {
         }
         if (busyDialog != null) return null
         return listOf(
+            DialItem("Projects", R.drawable.ic_grid, action = { showHome() }),
             DialItem("New project", R.drawable.ic_file_plus, action = { guardUnsaved { newProject() } }),
             DialItem("Open project", R.drawable.ic_folder, action = { guardUnsaved { openProject() } }),
             DialItem("Save", R.drawable.ic_save, action = { saveProject(false, null) }),
@@ -798,6 +884,11 @@ class MainActivity : Activity() {
         }
         if (!desk && (browserOpen || fxOpen)) {
             closeSheet()
+            return
+        }
+        // On a phone, Back from the editor goes to the Projects page. Back from there leaves the app.
+        if (!desk && !homeShown) {
+            showHome()
             return
         }
         super.onBackPressed()
@@ -1080,6 +1171,7 @@ class MainActivity : Activity() {
                     item("Sample data import", editable) { sampleImport() }
                 }
                 "Help" -> {
+                    item("What's new...") { showWhatsNewNow() }
                     item("Check for update", true) { checkForUpdate() }
                     sep()
                     item("Quick setup...") { showQuickSetup() }
@@ -1164,7 +1256,12 @@ class MainActivity : Activity() {
     /** The first run pages. Also under Help, Quick setup. */
     private fun showQuickSetup() {
         if (recorder.active || isFinishing || isDestroyed) return
-        QuickSetup(this, prefs, fullscreen, { applyPrefs(); if (!prefs.tourDone) window.decorView.postDelayed({ startTour() }, 450) }, { applyPrefs() }, { d -> applyFullscreen(d.window ?: window) }) { page -> showPreferences(page) }.show()
+        promptsPending++
+        // The setup keeps its place in the queue until the tour has taken over, so What's new cannot slip in between.
+        QuickSetup(this, prefs, fullscreen, {
+            applyPrefs()
+            if (!prefs.tourDone) window.decorView.postDelayed({ startTour(); promptDone() }, 450) else promptDone()
+        }, { applyPrefs() }, { d -> applyFullscreen(d.window ?: window) }) { page -> showPreferences(page) }.show()
     }
 
     /** The first-use tour. It runs once after the Quick setup pages, and again from Help, Take the tour. */
@@ -1192,7 +1289,11 @@ class MainActivity : Activity() {
             steps.add(TourStep("Menu", "Open files, save your project, edit, generate sounds and apply effects.") { Tour.rectOf(phoneMenuBtn) })
         }
         steps.add(TourStep("You are ready", "Record something or import a file to begin. You can replay this tour any time from Help, Take the tour.") { null })
-        Tour(this, steps) { prefs.tourDone = true }.start()
+        promptsPending++
+        Tour(this, steps) {
+            prefs.tourDone = true
+            promptDone()
+        }.start()
     }
 
     /** Pushes Preferences values into the parts of the app that cache them. */
@@ -3598,6 +3699,7 @@ class MainActivity : Activity() {
                 loadProject(uri)
             }
             REQ_EXPORT -> exportTo(uri)
+            REQ_EXPORT_STEMS -> exportStems(uri)
             REQ_EXPORT_LABELS -> writeLabels(uri)
             REQ_SAMPLE_EXPORT -> writeSamples(uri)
             REQ_SAMPLE_IMPORT -> readSamples(uri)
@@ -3660,6 +3762,7 @@ class MainActivity : Activity() {
         internal const val REQ_EXPORT_LABELS = 10
         internal const val REQ_SAMPLE_EXPORT = 11
         internal const val REQ_SAMPLE_IMPORT = 12
+        internal const val REQ_EXPORT_STEMS = 13
         private const val BROWSER_W = 236
         private const val LAND_PANEL_W = 280
         private const val LAND_RAIL_W = 68

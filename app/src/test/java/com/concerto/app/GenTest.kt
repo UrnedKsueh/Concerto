@@ -9,7 +9,7 @@ class GenTest {
 
     @Test
     fun testKeypadLettersFollowKeypad() {
-        assertEquals("4276669", Gen.keypadKeys("concerto"))
+        assertEquals("26623786", Gen.keypadKeys("concerto"))
     }
 
     @Test

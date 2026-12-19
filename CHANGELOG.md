@@ -4,6 +4,30 @@ All notable changes to Concerto are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.5] - 2026-12-18
+
+### Added
+- A visual **Equalizer**. The window now has a graph of the curve with a draggable dot for each of the four bands. Drag a dot sideways for frequency and up or down for gain, double tap it to set its gain back to zero, and tap a dot to bring up its knobs. The sound going in is drawn faintly behind the curve.
+- A live **Analyzer** effect with a Spectrum tab (log or linear scale, smoothing, tilt, a peak hold line, a freeze switch and a readout when you touch the graph) and a Scope tab for the waveform.
+- The Export window now also lets you choose the **sample rate** (44.1 or 48 kHz, converted with a high quality filter), **normalize** the level so the loudest peak sits at -1 dB, and switch **dither** on or off for 16-bit files.
+- Exporting shows a **progress bar with a Cancel button**. Cancelling removes the half written file. When an export finishes you can **Share** the files, or **Open** the file or the folder.
+- A **What's new** page. It opens once after an update, and it waits until nothing else is on screen, so it never covers the Quick setup, the tour or the crash recovery prompts. New installs do not see it. It is also under Help, What's new.
+- A **Help** section on phones, in the floating menu, with What's new, Check for update, Quick setup, Take the tour, About and Performance report. Before this, Help was only on tablets.
+- On phones, Concerto now opens on a **Projects page** instead of straight into an empty project. It has a New project card, an Open other card, your recent projects as a grid or list, and a search box. The project you have open shows first as "Open now", so it is easy to go back to. Press Back in the editor, or choose File, Projects, to return to this page. Back from the Projects page leaves the app.
+- An effects button on each track header on phones, beside the track name, so the track's effect chain opens with one tap like it does on tablets. It turns purple while the track has effects switched on.
+- A new Export window. Choose to mix down to one file, export **each track as its own file** (stems, all the same length, named after the tracks, saved in a folder you pick), or export **the selection only**. Stems include track effects, volume and pan, and skip muted tracks unless you tick Include muted tracks.
+- The chosen bit depth is now drawn clearly filled in the Export window, and starts on the format that suits your tracks.
+- Four new live effects, in the Add effect menu of every track and the master. **Equalizer** has a low shelf, two bells and a high shelf. **Filter** is a high-pass and a low-pass in one, with resonance and an optional steeper slope. **Noise Gate** has threshold, floor, attack, hold and release, with a short lookahead and a level graph. **Delay** has time, feedback, tone, mix and ping-pong.
+- Frequency knobs move evenly per octave, so low and high frequencies are equally easy to set. The arrows next to a frequency box step by a semitone.
+- Unit tests for the new live effects, including saving and loading them in a project.
+
+### Changed
+- The build workflow can be started by hand from the Actions tab, and it saves the debug APK before it runs the unit tests.
+
+### Fixed
+- Menus that opened beside a row, like the live effects list under Add effect, ran off the bottom of a short landscape screen and could not be scrolled. They now slide up to fit, and scroll when they are still taller than the screen. Dropdowns under a button do the same.
+- The keypad generator unit test expected the wrong digits for the word "concerto", so builds showed one failing test. The generator itself was already correct.
+
 ## [1.4] - 2026-12-13
 
 ### Added
