@@ -19,7 +19,7 @@
 
 Concerto is a touch-first audio editor that scales from a portrait phone to a landscape tablet. It is free, has no ads, needs no account, and does not ask for the internet permission, so your audio stays on your device.
 
-It is written in plain Kotlin with Android Views and Canvas and has **no third-party libraries**, so it builds offline and the whole code base is easy to read.
+It is written in Kotlin with Android Views and Canvas, with a little C++ for audio processing, and has **no third-party libraries**, so it builds offline and the whole code base is easy to read.
 
 > [!WARNING]
 > Concerto is an early release by one developer. Expect rough edges, and please report what you find on the [issue tracker](https://github.com/UrnedKsueh/Concerto/issues).
