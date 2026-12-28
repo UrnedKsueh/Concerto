@@ -223,6 +223,7 @@ internal fun MainActivity.effectsLabel(kind: Int): String = arrayOf(
 internal fun MainActivity.applyEffect(kind: Int) {
     lastEffect = kind
     lastFxRun = null
+    noteRecentEffect(effectsLabel(kind))
     if (timeline.hasRange) { applyRangeEffect(kind); return }
     if (project.findClip(timeline.selClip) == null) {
         if (prefs.applyAllWhenNoSel && project.end() > 0.0) {

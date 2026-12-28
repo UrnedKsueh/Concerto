@@ -630,6 +630,24 @@ class PreferencesDialog(
         val chs = listOf("1 (Mono) Recording channel", "2 (Stereo) Recording channels")
         dropdown(chs, if (prefs.recMono) chs[0] else chs[1], 6, 280) { prefs.recMono = it == chs[0] }
         note("Stereo is used when the microphone or input device supports it. Otherwise Concerto records mono.")
+        label("Input type")
+        dropdown(MicInput.NAMES, MicInput.NAMES[prefs.inputType.coerceIn(0, 2)], 6, 300) { pick ->
+            prefs.inputType = MicInput.NAMES.indexOf(pick).coerceAtLeast(0)
+        }
+        note(
+            if (MicInput.rawSupported(act)) "Raw asks the phone for the microphone with nothing done to it. Use it for music and instruments. Voice and Standard let the phone tidy the sound."
+            else "This phone does not report a raw microphone, so Raw uses the Voice source instead."
+        )
+        val maxCh = AudioDevices.maxChannels(AudioDevices.inp)
+        if (maxCh > 2) {
+            label("Input channel on this interface")
+            val opts = listOf("Default inputs") + (1..minOf(maxCh, 16)).map { "Input $it" }
+            dropdown(opts, opts[prefs.inChannel.coerceIn(0, opts.size - 1)], 6, 240) { prefs.inChannel = opts.indexOf(it).coerceAtLeast(0) }
+            note("Mono records the input you pick. Stereo records it and the next one.")
+        }
+        if (AudioDevices.isBluetoothMic(AudioDevices.inp)) {
+            note("A Bluetooth microphone is made for phone calls, so the sound is thin. For music, use the built-in mic or a wired or USB mic.")
+        }
         line()
         header("Sample rate")
         label("Default sample rate", 8)
@@ -647,6 +665,10 @@ class PreferencesDialog(
         }
         rateNoteText()
         addFull(rateNote, 6)
+        val nativeRate = AudioDevices.nativeEngineRate(act)
+        if (prefs.sampleRate != nativeRate) {
+            note("This phone's audio hardware runs at " + nativeRate + " Hz. Choosing " + nativeRate + " Hz avoids a conversion and lowers latency.", 4)
+        }
         label("Default sample format")
         dropdown(TrackOpts.FORMAT_NAMES, TrackOpts.FORMAT_NAMES[prefs.defaultFormat], 6, 220) { prefs.defaultFormat = TrackOpts.FORMAT_NAMES.indexOf(it).coerceAtLeast(0) }
         note("The sample format a new track starts with. Audio is always edited as 32-bit float, and Export suggests a format that does not go beyond your tracks.")
@@ -654,8 +676,19 @@ class PreferencesDialog(
         header("Buffer and latency")
         label("Buffer length", 8)
         number(prefs.bufferMs, "ms", 20, 1000) { prefs.bufferMs = it }
+        label("Low latency playback")
+        val lows = listOf("Off", "Only while recording", "Always")
+        dropdown(lows, lows[prefs.lowLatency.coerceIn(0, 2)], 6, 240) { prefs.lowLatency = lows.indexOf(it).coerceAtLeast(0) }
+        note("Asks Android for its fastest output path. It lowers the delay you hear while recording, and it uses a little more battery. The phone may not grant it.")
         label("Latency compensation")
         number(prefs.latencyMs, "ms", -1000, 1000) { prefs.latencyMs = it }
+        note("A negative number moves each take earlier. Measure latency finds the number for this phone and the devices you are using.")
+        add(btn("Measure latency...", C.m(0xFF3B4352.toInt())) { showLatencyTest(act, prefs) { open(current, false) } }, 10)
+        line()
+        header("While recording")
+        check("Keep the screen on", prefs.keepAwakeRec) { prefs.keepAwakeRec = it }
+        check("Keep recording when the screen turns off or another app is in front", prefs.bgRecording) { prefs.bgRecording = it }
+        note("Android needs a notification to allow this, so Concerto shows one while it records. Tap it to come back and stop.")
         line()
         header("Meter dB range")
         label("dB range", 8)
@@ -728,11 +761,13 @@ class PreferencesDialog(
         line()
         header("Recording behavior")
         check("Input monitoring (hear the mic live while recording)", prefs.inputMonitor, 10) { prefs.inputMonitor = it }
+        note("Use headphones. You hear the selected track\u2019s live effects, but the take is recorded dry. The delay depends on the phone. For no delay at all, use a USB interface with direct monitoring.", 2)
         check("Show mic metering when not recording", prefs.micMeter) { prefs.micMeter = it }
         line()
-        header("Recording lead-in time")
-        label("Lead-in time before recording starts", 8)
+        header("Countdown before recording")
+        label("Countdown before recording starts", 8)
         number(prefs.leadInSec, "seconds", 0, 30) { prefs.leadInSec = it }
+        note("0 starts recording the moment you tap record. Set a number of seconds if you want time to get ready.")
         label("Crossfade")
         number(prefs.crossfadeMs, "ms", 0, 1000) { prefs.crossfadeMs = it }
     }

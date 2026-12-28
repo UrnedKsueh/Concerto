@@ -49,6 +49,20 @@ class Prefs(ctx: Context) {
         get() = ui.getBoolean("setupDone", false)
         set(v) { ui.edit().putBoolean("setupDone", v).apply() }
 
+    /** The effects used lately, newest first, separated by "|". Shown at the top of the effect finder. */
+    var recentEffects: String get() = s("recentFx", ""); set(v) = put("recentFx", v)
+    /** What was picked in the Export window last time, so it comes back the same. 0 and -1 mean nothing was picked yet. */
+    var exportRateChoice: Int get() = i("expRate", 0); set(v) = put("expRate", v)
+    var exportNormalizeChoice: Boolean get() = b("expNorm", false); set(v) = put("expNorm", v)
+    /** 1 dither was on, 0 it was off, -1 nothing picked yet. */
+    var exportDitherChoice: Int get() = i("expDither", -1); set(v) = put("expDither", v)
+    var exportMutedChoice: Boolean get() = b("expMuted", false); set(v) = put("expMuted", v)
+
+    /** True once Concerto has asked (on Android 13 and newer) to show the recording notification, so it asks only once. */
+    var askedNotifications: Boolean
+        get() = ui.getBoolean("askedNotifications", false)
+        set(v) { ui.edit().putBoolean("askedNotifications", v).apply() }
+
     /** The version code whose What's new page was last shown. Kept in the "ui" file like [setupDone]. 0 means never. */
     var whatsNewSeen: Int
         get() = ui.getInt("whatsNewSeen", 0)
@@ -108,6 +122,16 @@ class Prefs(ctx: Context) {
     var recMono: Boolean get() = b("recMono", true); set(v) = put("recMono", v)
     var bufferMs: Int get() = i("bufferMs", 100); set(v) = put("bufferMs", v)
     var latencyMs: Int get() = i("latencyMs", 0); set(v) = put("latencyMs", v)
+    /** What the phone does to the microphone sound. 0 Raw, 1 Voice, 2 Standard. See [MicInput]. */
+    var inputType: Int get() = i("inputType", MicInput.RAW); set(v) = put("inputType", v)
+    /** When playback asks Android for its low latency path. 0 never, 1 only while recording, 2 always. */
+    var lowLatency: Int get() = i("lowLatency", 1); set(v) = put("lowLatency", v)
+    /** Keeps the screen on while recording, so the phone does not lock and the recording goes on. */
+    var keepAwakeRec: Boolean get() = b("keepAwakeRec", true); set(v) = put("keepAwakeRec", v)
+    /** Lets a recording go on when the screen turns off or another app is in front. A notification shows while it does. */
+    var bgRecording: Boolean get() = b("bgRecording", true); set(v) = put("bgRecording", v)
+    /** The first input of a multichannel interface to record from, counted from 1. 0 means the interface's default inputs. */
+    var inChannel: Int get() = i("inChannel", 0); set(v) = put("inChannel", v)
     var meterDb: Int get() = i("meterDb", 60); set(v) = put("meterDb", v)
 
     // Audio editing
@@ -124,7 +148,7 @@ class Prefs(ctx: Context) {
     var longSkip: Int get() = i("longSkip", 15); set(v) = put("longSkip", v)
     var inputMonitor: Boolean get() = b("inputMonitor", false); set(v) = put("inputMonitor", v)
     var micMeter: Boolean get() = b("micMeter", true); set(v) = put("micMeter", v)
-    var leadInSec: Int get() = i("leadIn", 2); set(v) = put("leadIn", v)
+    var leadInSec: Int get() = i("leadIn", 0); set(v) = put("leadIn", v)
     var crossfadeMs: Int get() = i("crossfade", 10); set(v) = put("crossfade", v)
 
     // Toolbar: clock format (index into TimeFmt.NAMES) and the microphone level popup (0 to 100)

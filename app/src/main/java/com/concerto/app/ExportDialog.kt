@@ -77,7 +77,8 @@ private class ExportRadio(ctx: Context) : View(ctx) {
  */
 fun showExportDialog(
     act: Activity, hasRange: Boolean, defaultBits: Int, stems: Int,
-    defaultRate: Int = SR, defaultDither: Boolean = false, onGo: (ExportChoice) -> Unit
+    defaultRate: Int = SR, defaultDither: Boolean = false,
+    defaultNormalize: Boolean = false, defaultMuted: Boolean = false, onGo: (ExportChoice) -> Unit
 ) {
     val dc = dialogContext(act)
     val d = act.resources.displayMetrics.density
@@ -159,6 +160,7 @@ fun showExportDialog(
     mutedBox = CheckBox(dc).apply {
         text = "Include muted tracks"
         textSize = 14f
+        isChecked = defaultMuted
         visibility = View.GONE
     }
     col.addView(mutedBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(34) })
@@ -181,6 +183,7 @@ fun showExportDialog(
     normBox = CheckBox(dc).apply {
         text = "Normalize (loudest peak to -1 dB)"
         textSize = 14f
+        isChecked = defaultNormalize
     }
     ditherBox = CheckBox(dc).apply {
         text = "Dither (smoother 16-bit files)"

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaCodec
@@ -15,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -182,6 +184,9 @@ class Engine(private val project: Project) {
         private set
     var onFinished: (() -> Unit)? = null
 
+    /** Asks Android for its low latency output path. Set before play(). It is a request, and the phone may not grant it. */
+    @Volatile var lowLatency = false
+
     fun headSeconds(): Double {
         val t = track
         if (!(playing && t != null)) return lastHead
@@ -201,7 +206,7 @@ class Engine(private val project: Project) {
         val minBuf = AudioTrack.getMinBufferSize(SR, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT)
         if (minBuf <= 0) return false
         val at = try {
-            AudioTrack.Builder()
+            val tb = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -217,7 +222,10 @@ class Engine(private val project: Project) {
                 )
                 .setBufferSizeInBytes(max(minBuf, (SR.toLong() * BUFFER_MS.coerceIn(20, 1000) / 1000L).toInt() * 8))
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
+            if (lowLatency && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                tb.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            }
+            tb.build()
         } catch (e: Exception) {
             return false
         }
@@ -331,11 +339,77 @@ class Engine(private val project: Project) {
 /** Slots per second in the live recording level history. */
 private const val ENV_PER_SEC = 100
 
+/** The kinds of microphone sound Concerto can ask Android for. */
+object MicInput {
+    /** No processing by the phone. Best for music and instruments. Falls back to Voice when the phone has no raw source. */
+    const val RAW = 0
+    /** No automatic gain or noise reduction, but the phone may still filter the sound lightly. */
+    const val VOICE = 1
+    /** Whatever the phone normally uses for its microphone, which can include gain control and noise reduction. */
+    const val STANDARD = 2
+
+    val NAMES = listOf("Raw (no phone processing)", "Voice (no automatic gain)", "Standard (phone default)")
+
+    /** True when this phone says it has a truly unprocessed microphone source. */
+    fun rawSupported(ctx: Context): Boolean = try {
+        (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+            .getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+    } catch (e: Exception) {
+        false
+    }
+
+    /** The Android audio source to record from for [type]. */
+    fun source(ctx: Context, type: Int): Int = when (type) {
+        RAW -> if (rawSupported(ctx)) MediaRecorder.AudioSource.UNPROCESSED else MediaRecorder.AudioSource.VOICE_RECOGNITION
+        VOICE -> MediaRecorder.AudioSource.VOICE_RECOGNITION
+        else -> MediaRecorder.AudioSource.MIC
+    }
+}
+
+/** Audio kept in pieces, so a long recording never has to copy everything it has so far to make room. */
+class FloatChunks(private val size: Int = 1 shl 16) {
+    private val parts = ArrayList<FloatArray>()
+    var count = 0
+        private set
+
+    fun add(src: FloatArray, from: Int, n: Int) {
+        var done = 0
+        while (done < n) {
+            val p = count / size
+            val o = count % size
+            if (p == parts.size) parts.add(FloatArray(size))
+            val k = min(n - done, size - o)
+            System.arraycopy(src, from + done, parts[p], o, k)
+            done += k
+            count += k
+        }
+    }
+
+    /** Everything added so far as one array. */
+    fun toArray(): FloatArray {
+        val out = FloatArray(count)
+        var at = 0
+        for (part in parts) {
+            val k = min(size, count - at)
+            if (k <= 0) break
+            System.arraycopy(part, 0, out, at, k)
+            at += k
+        }
+        return out
+    }
+
+    fun clear() {
+        parts.clear()
+        count = 0
+    }
+}
+
 class Recorder {
     private var rec: AudioRecord? = null
     private var thread: Thread? = null
     @Volatile private var running = false
-    private var data = ShortArray(SR * 30)
+    private var left = FloatChunks()
+    private var right = FloatChunks()
     @Volatile private var count = 0
 
     /** Peak of the last chunk read from the microphone, from 0 to 1, after the input level. */
@@ -348,6 +422,22 @@ class Recorder {
     /** Plays the microphone through the speakers while recording. Can change while recording. */
     @Volatile var monitor = false
 
+    /** False when the microphone is only being monitored, so nothing is kept. */
+    @Volatile var keep = true
+
+    /** The track whose live effects you hear while monitoring, or null for none. They are never recorded. */
+    @Volatile var monitorFrom: Track? = null
+
+    /** The Android audio source to record from, set before start(). See [MicInput.source]. */
+    @Volatile var source = MediaRecorder.AudioSource.MIC
+
+    /** The first input channel of a multichannel interface to record from, counted from 1, or 0 for the default inputs. */
+    @Volatile var firstChannel = 0
+
+    /** A short description of what the last recording used, like "48 kHz, 32-bit float, raw microphone". */
+    @Volatile var info = ""
+        private set
+
     val active: Boolean get() = running
     val seconds: Double get() = count.toDouble() / SR
 
@@ -356,7 +446,7 @@ class Recorder {
     @Volatile private var env = FloatArray(ENV_PER_SEC * 60)
     @Volatile var envCount = 0
         private set
-    private var envAcc = 0
+    private var envAcc = 0f
     private var envFill = 0
 
     /** Peak of history slot i, or 0 when it does not exist yet. */
@@ -374,19 +464,37 @@ class Recorder {
     @Volatile var recordedStereo = false
         private set
 
-    private var dataR = ShortArray(0)
-
     /** The right channel of the last recording, or null for a mono recording. Filled in by [stop]. */
     @Volatile var lastRight: FloatArray? = null
         private set
 
+    private var isFloat = true
+
+    /**
+     * Opens the microphone. It asks for 32-bit float first, which keeps everything a 24-bit interface sends, and falls
+     * back to 16-bit when the phone will not give float. With [chIndex] set it picks inputs of a multichannel device.
+     */
     @SuppressLint("MissingPermission")
-    private fun openRec(st: Boolean): AudioRecord? {
-        val mask = if (st) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
-        val minBuf = AudioRecord.getMinBufferSize(SR, mask, AudioFormat.ENCODING_PCM_16BIT)
-        if (minBuf <= 0) return null
+    private fun openRec(st: Boolean, float: Boolean, chIndex: Int): AudioRecord? {
+        val enc = if (float) AudioFormat.ENCODING_PCM_FLOAT else AudioFormat.ENCODING_PCM_16BIT
+        val ch = if (st) 2 else 1
+        val fmt = AudioFormat.Builder().setEncoding(enc).setSampleRate(SR)
+        val bytes = if (float) 4 else 2
+        val bufBytes: Int
+        if (chIndex > 0) {
+            // An index mask picks specific inputs of the device, counted from 0, so inputs 1 and 2 are the mask 0b11.
+            fmt.setChannelIndexMask(((1 shl ch) - 1) shl (chIndex - 1))
+            // The minimum size is not available for an index mask, so ask for about 60 ms of audio.
+            bufBytes = SR * 60 / 1000 * ch * bytes
+        } else {
+            val mask = if (st) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
+            fmt.setChannelMask(mask)
+            val minBuf = AudioRecord.getMinBufferSize(SR, mask, enc)
+            if (minBuf <= 0) return null
+            bufBytes = minBuf * 2
+        }
         val r = try {
-            AudioRecord(MediaRecorder.AudioSource.MIC, SR, mask, AudioFormat.ENCODING_PCM_16BIT, minBuf * 4)
+            AudioRecord.Builder().setAudioSource(source).setAudioFormat(fmt.build()).setBufferSizeInBytes(bufBytes).build()
         } catch (e: Exception) {
             return null
         }
@@ -398,24 +506,36 @@ class Recorder {
         return r
     }
 
+    /** Tries each way of opening the microphone, best first. */
+    private fun openBest(st: Boolean): AudioRecord? {
+        val chIdx = firstChannel
+        var r: AudioRecord? = null
+        if (chIdx > 0) r = openRec(st, true, chIdx) ?: openRec(st, false, chIdx)
+        if (r == null) r = openRec(st, true, 0) ?: openRec(st, false, 0)
+        return r
+    }
+
     fun start(): Boolean {
         var st = stereo
-        var opened = if (st) openRec(true) else null
+        var opened = if (st) openBest(true) else null
         if (opened == null) {
             st = false
-            opened = openRec(false)
+            opened = openBest(false)
         }
         val r = opened ?: return false
         val ch = if (st) 2 else 1
+        isFloat = r.audioFormat == AudioFormat.ENCODING_PCM_FLOAT
         recordedStereo = st
         lastRight = null
-        data = ShortArray(SR * 30)
-        dataR = if (st) ShortArray(data.size) else ShortArray(0)
+        left = FloatChunks()
+        right = FloatChunks()
         count = 0
         peak = 0f
         envCount = 0
-        envAcc = 0
+        envAcc = 0f
         envFill = 0
+        info = (if (SR == 44100) "44.1 kHz" else "48 kHz") + ", " + (if (isFloat) "32-bit float" else "16-bit") +
+            (if (st) ", stereo" else ", mono")
         running = true
         rec = r
         try {
@@ -427,53 +547,80 @@ class Recorder {
             return false
         }
         thread = Thread {
-            val chunk = ShortArray(2048)
-            val monoChunk = ShortArray(1024)
+            // The same priority the system gives to audio, so reading in small pieces does not stutter.
+            try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) } catch (e: Exception) { }
+            // About ten milliseconds at a time while recording quietly. With monitoring on it drops to about two, because
+            // every piece waits to be read before it can be heard.
+            val per = max(256, SR / 100)
+            val small = max(64, SR / 500)
+            val fchunk = FloatArray(per * ch)
+            val schunk = ShortArray(per * ch)
+            val lbuf = FloatArray(per)
+            val rbuf = FloatArray(per)
+            val monChunk = ShortArray(per * 2)
+            val monMix = FloatArray(per * 2)
+            val monFx = MonitorFx()
             var mon: AudioTrack? = null
+            var underruns = 0
             while (running) {
-                val n = r.read(chunk, 0, chunk.size)
+                val want = (if (monitor) small else per) * ch
+                val n = if (isFloat) r.read(fchunk, 0, want, AudioRecord.READ_BLOCKING) else r.read(schunk, 0, want)
                 if (n > 0) {
+                    if (!isFloat) for (i in 0 until n) fchunk[i] = schunk[i] / 32768f
                     val frames = n / ch
                     val g = gain
-                    var pk = 0
-                    for (i in 0 until n) {
-                        if (g != 1f) chunk[i] = (chunk[i] * g).coerceIn(-32768f, 32767f).toInt().toShort()
-                        val v = Math.abs(chunk[i].toInt())
-                        if (v > pk) pk = v
-                        if (v > envAcc) envAcc = v
-                        if (++envFill >= envN * ch) {
+                    var pk = 0f
+                    for (f in 0 until frames) {
+                        val l = fchunk[f * ch] * g
+                        lbuf[f] = l
+                        var m = abs(l)
+                        if (ch == 2) {
+                            val rr = fchunk[f * ch + 1] * g
+                            rbuf[f] = rr
+                            if (abs(rr) > m) m = abs(rr)
+                        }
+                        if (m > pk) pk = m
+                        if (m > envAcc) envAcc = m
+                        if (keep && ++envFill >= envN) {
                             if (envCount >= env.size) env = env.copyOf(env.size * 2)
-                            env[envCount] = envAcc / 32768f
+                            env[envCount] = min(1f, envAcc)
                             envCount++
-                            envAcc = 0
+                            envAcc = 0f
                             envFill = 0
                         }
                     }
-                    peak = pk / 32768f
-                    if (count + frames > data.size) {
-                        data = data.copyOf(max(data.size * 2, count + frames))
-                        if (ch == 2) dataR = dataR.copyOf(data.size)
+                    peak = min(1f, pk)
+                    if (keep) {
+                        left.add(lbuf, 0, frames)
+                        if (ch == 2) right.add(rbuf, 0, frames)
+                        count += frames
                     }
-                    if (ch == 2) {
-                        for (f in 0 until frames) {
-                            data[count + f] = chunk[2 * f]
-                            dataR[count + f] = chunk[2 * f + 1]
-                        }
-                    } else {
-                        System.arraycopy(chunk, 0, data, count, n)
-                    }
-                    count += frames
                     if (monitor) {
                         if (mon == null) mon = monitorTrack()
-                        if (ch == 2) {
-                            for (f in 0 until frames) monoChunk[f] = ((chunk[2 * f] + chunk[2 * f + 1]) / 2).toShort()
-                            mon?.write(monoChunk, 0, frames)
-                        } else {
-                            mon?.write(chunk, 0, n)
+                        for (f in 0 until frames) {
+                            monMix[f * 2] = lbuf[f]
+                            monMix[f * 2 + 1] = if (ch == 2) rbuf[f] else lbuf[f]
+                        }
+                        monFx.process(monitorFrom, monMix, frames)
+                        for (k in 0 until frames * 2) {
+                            monChunk[k] = (monMix[k].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                        }
+                        mon?.let { t ->
+                            // Never waits. When the output is full the extra is skipped, so delay cannot pile up behind it.
+                            t.write(monChunk, 0, frames * 2, AudioTrack.WRITE_NON_BLOCKING)
+                            // The buffer starts small and grows a little each time the phone cannot keep it filled.
+                            val u = t.underrunCount
+                            if (u > underruns) {
+                                underruns = u
+                                if (t.bufferSizeInFrames < SR / 25) {
+                                    try { t.setBufferSizeInFrames(t.bufferSizeInFrames + SR / 500) } catch (e: Exception) { }
+                                }
+                            }
                         }
                     } else if (mon != null) {
                         releaseTrack(mon)
                         mon = null
+                        underruns = 0
                     }
                 } else if (n < 0) break
             }
@@ -491,21 +638,24 @@ class Recorder {
             it.release()
         }
         rec = null
-        val n = count
-        lastRight = if (recordedStereo) FloatArray(n) { dataR[it] / 32768f } else null
-        return FloatArray(n) { data[it] / 32768f }
+        val out = left.toArray()
+        lastRight = if (recordedStereo) right.toArray() else null
+        left.clear()
+        right.clear()
+        return out
     }
 }
 
-/** A small mono output for input monitoring, or null when the device will not give one. */
+/** A small stereo output for input monitoring, or null when the device will not give one. */
 private fun monitorTrack(): AudioTrack? {
-    val minBuf = AudioTrack.getMinBufferSize(SR, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+    val minBuf = AudioTrack.getMinBufferSize(SR, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
     if (minBuf <= 0) return null
     return try {
         val b = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    // The game usage gets the fastest path on most phones, and it also helps with wireless headphones.
+                    .setUsage(AudioAttributes.USAGE_GAME)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build()
             )
@@ -513,15 +663,18 @@ private fun monitorTrack(): AudioTrack? {
                 AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(SR)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                     .build()
             )
-            .setBufferSizeInBytes(max(minBuf, 4096 * 2))
+            // The smallest buffer the phone allows. A big one only adds delay between the microphone and the headphones.
+            .setBufferSizeInBytes(minBuf)
             .setTransferMode(AudioTrack.MODE_STREAM)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             b.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
         }
         val t = b.build()
+        AudioDevices.out?.let { t.setPreferredDevice(it) }
+        try { t.setBufferSizeInFrames(SR / 125) } catch (e: Exception) { }
         t.play()
         t
     } catch (e: Exception) {
@@ -551,6 +704,9 @@ class MicMeter {
     /** Input level from 0 to 1, the same one the recorder uses. */
     @Volatile var gain = 1f
 
+    /** The audio source to read, the same one the recorder will use. */
+    @Volatile var source = MediaRecorder.AudioSource.MIC
+
     val active: Boolean get() = running
 
     @SuppressLint("MissingPermission")
@@ -560,7 +716,7 @@ class MicMeter {
         if (minBuf <= 0) return false
         val r = try {
             AudioRecord(
-                MediaRecorder.AudioSource.MIC, SR,
+                source, SR,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2
             )
         } catch (e: Exception) {

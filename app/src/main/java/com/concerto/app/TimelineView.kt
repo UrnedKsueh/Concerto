@@ -1199,7 +1199,7 @@ class TimelineView(ctx: Context, private val project: Project) : View(ctx) {
             c.restore()
             val rx = min(x1, width.toFloat()) - dp(14f)
             if (x1 - x0 > dp(70f) && rx > headerW) {
-                clipMoreRect.set(rx - dp(16f), r.top, rx + dp(16f), r.top + dp(22f))
+                clipMoreRect.set(rx - dp(22f), r.top - dp(4f), rx + dp(18f), r.top + dp(32f))
                 fill.color = 0xFF0B0F1A.toInt()
                 for (k in -1..1) c.drawCircle(rx + k * dp(5f), r.top + dp(9f), dp(1.5f), fill)
             }
@@ -2204,6 +2204,7 @@ class TimelineView(ctx: Context, private val project: Project) : View(ctx) {
                 }
             }
         }
+        if (selClip != null && x >= headerW && y >= rulerH && clipMoreRect.contains(x, y)) return
         val row = rowAt(y)
         if (row < 0) return
         val t = project.tracks[row]

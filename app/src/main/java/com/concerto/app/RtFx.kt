@@ -34,7 +34,7 @@ class ParamDef(
 ) {
     fun text(v: Float): String {
         val s = if (decimals <= 0) Math.round(v).toString() else String.format(java.util.Locale.US, "%." + decimals + "f", v)
-        return s + unit
+        return if (unit == "semitones" || unit == "bands" || unit == "octaves") "$s $unit" else s + unit
     }
 }
 
@@ -501,18 +501,40 @@ class ReverbFx : RtEffect(RtFx.REV, DEFS) {
     private val pdN = SR / 5 + 2
     private val pd = FloatArray(pdN)
     private var pdi = 0
+    private var dcX = 0f
+    private var dcY = 0f
     private var lpL = 0f
     private var lpR = 0f
     private var hpL = 0f
     private var hpR = 0f
 
+    private val native: Long = if (NativeFft.ready) {
+        NativeReverb.create(
+            IntArray(24) {
+                when {
+                    it < 8 -> sz(COMB_L[it])
+                    it < 16 -> sz(COMB_L[it - 8] + SPREAD)
+                    it < 20 -> sz(ALL_L[it - 16])
+                    else -> sz(ALL_L[it - 20] + SPREAD)
+                }
+            },
+            pdN
+        )
+    } else 0L
+
+    protected fun finalize() {
+        if (native != 0L) NativeReverb.destroy(native)
+    }
+
     override fun reset() {
+        if (native != 0L) NativeReverb.clear(native)
         for (c in combL) c.clear()
         for (c in combR) c.clear()
         for (a in allL) a.clear()
         for (a in allR) a.clear()
         java.util.Arrays.fill(pd, 0f)
         pdi = 0
+        dcX = 0f; dcY = 0f
         lpL = 0f; lpR = 0f; hpL = 0f; hpR = 0f
     }
 
@@ -533,11 +555,18 @@ class ReverbFx : RtEffect(RtFx.REV, DEFS) {
         val useHp = lo < 0.995f
         val lpA = 1f - exp(-2.0 * PI * (800.0 + 19000.0 * hi * hi) / SR).toFloat()
         val hpA = 1f - exp(-2.0 * PI * (20.0 + 900.0 * (1f - lo) * (1f - lo)) / SR).toFloat()
+        if (native != 0L) {
+            NativeReverb.process(native, buf, frames, fb, damp, w1, w2, delay, wetG, dryG, useLp, useHp, lpA, hpA)
+            return
+        }
         for (i in 0 until frames) {
             val l = buf[i * 2]
             val r = buf[i * 2 + 1]
+            // Offset and rumble are removed before the combs, which would otherwise boost them until the output clips.
             val inp = (l + r) * 0.015f
-            pd[pdi] = inp
+            dcY = inp - dcX + 0.99f * dcY
+            dcX = inp
+            pd[pdi] = dcY
             var ri = pdi - delay
             if (ri < 0) ri += pdN
             val x = pd[ri]

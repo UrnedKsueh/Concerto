@@ -105,6 +105,10 @@ object Spectro {
 
     /** In-place radix-2 FFT. */
     private fun fft(p: Plan, re: FloatArray, im: FloatArray) {
+        if (NativeFft.ready) {
+            NativeFft.run(re, im, p.cosT, p.sinT, p.rev)
+            return
+        }
         val n = p.n
         for (i in 0 until n) {
             val j = p.rev[i]

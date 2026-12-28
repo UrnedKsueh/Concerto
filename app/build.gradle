@@ -11,12 +11,40 @@ android {
         applicationId = "com.concerto.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.5"
+        versionCode = 26
+        versionName = "1.6"
+    }
+
+    def keyFile = rootProject.file('keystore.properties')
+    def keys = new Properties()
+    if (keyFile.exists()) {
+        keyFile.withInputStream { keys.load(it) }
+        signingConfigs {
+            concerto {
+                storeFile file(keys['storeFile'])
+                storePassword keys['storePassword']
+                keyAlias keys['keyAlias']
+                keyPassword keys['keyPassword']
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+        }
     }
 
     buildTypes {
+        if (keyFile.exists()) {
+            debug {
+                signingConfig signingConfigs.concerto
+            }
+        }
         release {
+            if (keyFile.exists()) {
+                signingConfig signingConfigs.concerto
+            }
             // R8 is off by default. Some on-device builders ship an R8 older than the Kotlin compiler, which can
             // produce an app that closes on start. Build with -Pr8=true (for example on GitHub) to shrink and optimise.
             def useR8 = project.hasProperty('r8') && project.property('r8') == 'true'

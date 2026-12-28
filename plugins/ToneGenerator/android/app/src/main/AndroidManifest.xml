@@ -1,0 +1,26 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Tone Generator" android:name="${applicationName}">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.concerto.action.PLUGIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data android:name="com.concerto.plugin.type" android:value="generator" />
+            <meta-data android:name="com.concerto.plugin.description" android:value="Sine tone generator" />
+        </activity>
+        <provider
+            android:name=".ToneProvider"
+            android:authorities="${applicationId}.tone"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <meta-data android:name="flutterEmbedding" android:value="2" />
+    </application>
+</manifest>

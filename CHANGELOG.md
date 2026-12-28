@@ -4,6 +4,42 @@ All notable changes to Concerto are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.6] - 2026-12-23
+
+### Changed
+- **New effect windows.** Every effect in the Effect menu, like Amplify, Bass and Treble, Compressor and Delay, now opens a window that looks like the live effects. Settings are knobs with a value box, choices are chips, and there is a Reset button next to Apply. Settings that span a wide range, like frequencies, use knobs that move evenly per octave.
+- Many effects also show a **picture that moves with the knobs**. EQ and filters (Bass and Treble, High-pass, Low-pass, Notch, Shelf, Tone curve and the band tools) draw the level by frequency. Compressor, Limiter, Hard limit and Gate draw output against input. Shaped fade draws the fade, Delay draws the echoes, Reverb draws the fade-away, Tremolo draws the wave, and Amplify, Match loudness, Pitch and Deep stretch show the amount as a big number with a meter.
+- Recording now starts the moment you tap record. The countdown is off by default. If you want one, set it under Preferences, Audio settings, Countdown before recording, or from the Record menu. People who set a countdown before keep it.
+- **Input monitoring has less delay.** While monitoring, Concerto reads the microphone in pieces of about four milliseconds instead of ten, runs that work at the priority Android gives to audio, and uses the smallest output buffer the phone allows with the game audio usage.
+- The spectrogram FFT and the Reverb effect run in **C++**, with the Kotlin code as a fallback. Building Concerto now needs the Android NDK and CMake.
+- In Amplify, Match loudness, Change pitch and Deep stretch you can drag the slider under the big number.
+- The Studio workspace shows the vertical **volume and level strip** on the right, like Simple.
+
+### Fixed
+- Menus that open from the timeline, like the track menu and the clip menu, ran off the bottom of the screen and could not be scrolled. They now slide up to fit, and scroll when they are taller than the screen, on tablets and phones.
+- A crash on launch caused by the round outline of the transport buttons.
+- The three dots on a selected clip now open the clip menu.
+
+### Added
+- A **clip bar** on phones. While a clip is selected, a row of one-tap actions floats above the controls. It has Split, Cut, Copy, Paste, Duplicate and Delete, and More opens the full clip menu.
+- **Undo after delete.** Deleting a clip, a range or a track, and trimming to a selection, now shows a message with an Undo button for five seconds.
+- **Find effect.** A search box over every effect, in the Effect menu on tablets and the Effects list on phones. Before this, a phone could only reach eight effects. Effects you used lately are listed first, and tablets also get a Recent effects submenu.
+- The Export window now remembers the format, sample rate, normalize, dither and include muted choices from last time.
+- **Input type** for the microphone, under Audio setup and in Preferences. Raw asks the phone for the unprocessed source with no automatic gain, high-pass filter or echo cancellation. Voice turns off automatic gain and noise reduction. Standard is what the phone normally does. Raw is the default, and phones that have no raw source use Voice instead.
+- Recording now captures **32-bit float** when the phone allows it, and falls back to 16-bit when it does not. Long recordings are kept in pieces, so they no longer copy everything to make room.
+- **Measure latency**. Concerto plays five clicks through the same path a recording uses, listens for them and offers to set Latency compensation to the result.
+- **Low latency playback**. While recording, playback asks Android for its low latency path. It can be set to Off, Only while recording or Always.
+- **Recording with the screen off.** A recording carries on when the screen turns off or another app is in front, with a notification while it does. There is a setting to turn it off, and one to keep the screen on while recording.
+- **Input channel** picker for multichannel USB interfaces, so you can record from a chosen input.
+- On Android 13 and newer, Concerto asks once, before the first take, for permission to show the recording notification. It records either way.
+- A warning when the recording device is a Bluetooth microphone, and a note in the device list.
+- New installs start at the sample rate the phone's audio hardware runs at, which is usually 48 kHz. People who already use Concerto keep their rate, and Preferences says when a different rate would lower latency.
+- **Hear your effects while monitoring.** With headphones in, input monitoring plays the selected track's live effects, also when you are not recording. The take is still recorded dry, and lookahead is switched off on the monitor signal.
+- **Graphs for more effects.** Bass and Treble, Reverb, Delay and Filter have a graph in the live effect window. Band EQ, Tempo and pitch glide, Pop remover, Noise reduction, Peak rebuild, Vocoder and Shorten silences have a picture in their effect window.
+- More **menu icons**.
+- An on-screen **crash report** you can select and copy.
+- A sample **Tone Generator** plugin written with Flutter, in `plugins/ToneGenerator`.
+
 ## [1.5] - 2026-12-18
 
 ### Added
