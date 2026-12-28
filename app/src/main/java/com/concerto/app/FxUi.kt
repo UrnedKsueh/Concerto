@@ -263,9 +263,11 @@ class ValueBox(ctx: Context, private val def: ParamDef) : FrameLayout(ctx) {
     private fun stepBy(dir: Int) {
         edit.clearFocus()
         if (def.log) {
-            // A log value steps by a semitone, so the arrows are useful from 20 Hz up to 20 kHz.
-            var nv = Math.round(cur * (if (dir > 0) 1.0595f else 1f / 1.0595f)).toFloat()
-            if (nv == cur) nv += dir
+            // A log value steps by a semitone, so the arrows are useful from the bottom of the range to the top.
+            val q = 10f.pow(def.decimals)
+            val unit = 1f / q
+            var nv = Math.round(cur * (if (dir > 0) 1.0595f else 1f / 1.0595f) * q) / q
+            if (nv == cur) nv += dir * unit
             applyValue(nv)
         } else {
             applyValue(cur + dir * (if (def.step > 0f) def.step else 1f))
@@ -328,7 +330,8 @@ class ParamControl(
             gravity = Gravity.CENTER
             if (style == BIG) setSingleLine()
         }
-        val boxW = if (style == BIG) 70f else 64f
+        val longUnit = def.unit == "semitones" || def.unit == "bands" || def.unit == "octaves"
+        val boxW = if (longUnit) 120f else if (style == BIG) 70f else 64f
         if (style == SMALL_H) {
             addView(label, LayoutParams(WRAP, WRAP).apply { gravity = Gravity.START })
             val row = LinearLayout(ctx).apply {
@@ -1068,15 +1071,21 @@ class FxWindow(
     private fun vbar(): View = View(ctx).apply { setBackgroundColor(C.m(0xFF3A4152.toInt())) }
 
     private fun content(): View = when (fx.type) {
-        RtFx.BASS -> bassBody()
-        RtFx.REV -> reverbBody()
+        RtFx.BASS -> withViz(bassBody(), 320f)
+        RtFx.REV -> withViz(reverbBody(), 440f)
         RtFx.LIM -> dynBody(listOf("threshold", "output"), listOf("lookahead", "knee", "release"))
         RtFx.EQ -> eqBody()
-        RtFx.DELAY -> simpleBody(listOf("time", "feedback", "tone", "mix"), "pingpong")
-        RtFx.FILT -> simpleBody(listOf("hp", "lp", "res"), "steep")
+        RtFx.DELAY -> withViz(simpleBody(listOf("time", "feedback", "tone", "mix"), "pingpong"), 320f)
+        RtFx.FILT -> withViz(simpleBody(listOf("hp", "lp", "res"), "steep"), 320f)
         RtFx.GATE -> dynBody(listOf("threshold", "floor"), listOf("attack", "hold", "release"), 48f)
         RtFx.ANALYZER -> analyzerBody()
         else -> compBody()
+    }
+
+    private fun withViz(body: View, widthDp: Float): View = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(LiveViz(ctx, fx), LinearLayout.LayoutParams(ctx.dpi(widthDp), ctx.dpi(130f)))
+        addView(body, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = ctx.dpi(10f) })
     }
 
     private fun bassBody(): View {

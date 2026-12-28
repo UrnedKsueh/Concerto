@@ -414,7 +414,13 @@ internal fun MainActivity.exportWav() {
         return
     }
     val stems = project.tracks.count { !it.isLabel && it.clips.isNotEmpty() }
-    showExportDialog(this, timeline.hasRange, suggestedBits(), stems, SR, DITHER_MODE > 0) { c -> startExport(c) }
+    // The Export window comes back the way it was left last time.
+    val rate = if (prefs.exportRateChoice in ExportChoice.RATES.toList()) prefs.exportRateChoice else SR
+    val dither = if (prefs.exportDitherChoice >= 0) prefs.exportDitherChoice == 1 else DITHER_MODE > 0
+    showExportDialog(
+        this, timeline.hasRange, suggestedBits(), stems, rate, dither,
+        prefs.exportNormalizeChoice, prefs.exportMutedChoice
+    ) { c -> startExport(c) }
 }
 
 private fun MainActivity.pickExportFile(name: String) {
@@ -428,6 +434,11 @@ private fun MainActivity.pickExportFile(name: String) {
 private fun MainActivity.startExport(c: ExportChoice) {
     exportFmt = c.bits
     exportMuted = c.includeMuted
+    prefs.exportBits = c.bits
+    prefs.exportRateChoice = c.rate
+    prefs.exportNormalizeChoice = c.normalize
+    prefs.exportMutedChoice = c.includeMuted
+    if (c.bits == 0) prefs.exportDitherChoice = if (c.dither) 1 else 0
     exportRate = c.rate
     exportNormalize = c.normalize
     // Dither only applies to 16-bit files. When it is switched on, Preferences decides the kind, and triangular is the fallback.

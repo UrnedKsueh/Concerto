@@ -30,7 +30,9 @@ object AudioDevices {
     fun label(d: AudioDeviceInfo): String {
         val n = d.productName?.toString().orEmpty()
         val t = typeName(d.type)
-        return if (n.isBlank() || n.equals(android.os.Build.MODEL, true) || n.equals(t, true)) t else "$n ($t)"
+        val base = if (n.isBlank() || n.equals(android.os.Build.MODEL, true) || n.equals(t, true)) t else "$n ($t)"
+        // A Bluetooth microphone is made for calls, so say so where people choose a recording device.
+        return if (d.isSource && isBluetoothMic(d)) "$base, thin sound for music" else base
     }
 
     private fun key(d: AudioDeviceInfo) = d.type.toString() + "|" + d.productName
@@ -73,6 +75,21 @@ object AudioDevices {
     fun rescan(c: Context): Pair<Int, Int> {
         load(c)
         return outputs(c).size to inputs(c).size
+    }
+
+    /** True for a Bluetooth headset or earbud. Their microphones are made for calls, so the sound is thin. */
+    fun isBluetoothMic(d: AudioDeviceInfo?): Boolean = d != null && (
+        d.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            (android.os.Build.VERSION.SDK_INT >= 31 && d.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+        )
+
+    /** The most channels this device can record at once, or 0 when Android does not say. */
+    fun maxChannels(d: AudioDeviceInfo?): Int = d?.channelCounts?.maxOrNull() ?: 0
+
+    /** The rate the phone's own audio hardware runs at, limited to the rates the engine offers. 48 kHz is the common one. */
+    fun nativeEngineRate(c: Context): Int {
+        val n = try { am(c).getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() } catch (e: Exception) { null }
+        return if (n != null && n in ENGINE_RATES) n else 48000
     }
 
     fun outLabel(): String = out?.let { label(it) } ?: "System default"

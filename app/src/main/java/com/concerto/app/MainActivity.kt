@@ -50,6 +50,26 @@ class MainActivity : Activity() {
     internal val project = Project()
     internal lateinit var engine: Engine
     internal val recorder = Recorder()
+    private val liveMonitor = LiveMonitor(this)
+    private val liveTick = object : Runnable {
+        override fun run() {
+            val wanted = prefs.inputMonitor && !homeShown && !recorder.active && !LatencyTest.busy
+            val was = liveMonitor.active
+            if (wanted) {
+                val sel = timeline.selTrack
+                if (!was) micMeter.stop()
+                liveMonitor.update(prefs, if (sel != null && sel in project.tracks) sel else null)
+            } else liveMonitor.stop()
+            if (was && !liveMonitor.active && micPopup != null) startMicMeter()
+            timeline.postDelayed(this, 200L)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        timeline.removeCallbacks(liveTick)
+        timeline.post(liveTick)
+    }
     private val micMeter = MicMeter()
     private var micPopup: MicLevelPopup? = null
     private var micBtn: VecButton? = null
@@ -81,6 +101,9 @@ class MainActivity : Activity() {
     private var s3Text: TextView? = null
     private var snapBox: CheckBox? = null
     private var recFrom = 0.0
+    /** True while a recording is allowed to go on with the screen off, because its notification is showing. */
+    private var bgRecord = false
+    private var rawNoticeShown = false
     internal var toast: Toast? = null
     internal var projectUri: Uri? = null
     internal var projectName = "Untitled project"
@@ -167,6 +190,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Project.onCheckpoint = { label -> onEditCheckpoint(label) }
         try { Perf.onCreateStart() } catch (e: Throwable) { }
         AppFont.applyTo(theme)
         AudioDevices.load(this)
@@ -841,6 +865,86 @@ class MainActivity : Activity() {
         )
     }
 
+    private var undoToast: UndoToast? = null
+    private var clipBar: ClipBar? = null
+    private var barsHost: FrameLayout? = null
+
+    private fun bottomInset(): Int {
+        val ins = window.decorView.rootWindowInsets ?: return 0
+        return if (android.os.Build.VERSION.SDK_INT >= 30) ins.getInsets(WindowInsets.Type.systemBars()).bottom
+        else @Suppress("DEPRECATION") ins.systemWindowInsetBottom
+    }
+
+    /** How far above the bottom of the screen the floating bars sit, in dp, so they clear the controls. */
+    private fun barGap(): Float = if (timeline.desk) 52f else 88f + bottomInset() / resources.displayMetrics.density
+
+    /** Makes the Undo toast and the clip bar for the current overlay. They are made again when the screen layout is rebuilt. */
+    private fun ensureBars() {
+        val o = fxOverlay ?: return
+        if (barsHost === o) return
+        barsHost = o
+        undoToast = UndoToast(this, o)
+        clipBar = if (timeline.desk) null else ClipBar(
+            this, o, ClipBar.Actions(
+                split = { split() },
+                cut = { cutSelection() },
+                copy = { if (copySelection()) toast("Copied") },
+                paste = { if (clipboard.isEmpty()) toast("Nothing to paste.") else pasteClip() },
+                duplicate = { duplicateClip() },
+                delete = { deleteClip() },
+                more = { timeline.selClip?.let { clipMenu(it, timeline.width / 2f, timeline.height / 2f) } }
+            )
+        )
+    }
+
+    /** Shows the clip bar on a phone while a clip is selected. */
+    internal fun updateClipBar() {
+        ensureBars()
+        val bar = clipBar ?: return
+        val c = timeline.selClip
+        val show = !timeline.desk && !homeShown && !recorder.active && c != null && project.findClip(c) != null && !timeline.panOnly
+        bar.set(show, clipboard.isNotEmpty(), barGap())
+    }
+
+    /** Offers Undo after something is deleted or trimmed. */
+    private fun onEditCheckpoint(label: String) {
+        if (!(label.startsWith("Delete") || label.startsWith("Trim"))) return
+        ensureBars()
+        val msg = when {
+            label.startsWith("Delete clip") -> "Clip deleted"
+            label == "Delete track" -> "Track deleted"
+            label.startsWith("Trim") -> "Trimmed"
+            else -> "Deleted"
+        }
+        undoToast?.show(msg, barGap()) { undo() }
+    }
+
+    /** Every effect the person can run, by name. Used by the effect finder and the Recent effects list. */
+    internal fun effectEntries(): List<EffectEntry> {
+        val out = ArrayList<EffectEntry>()
+        listOf("Fade in", "Fade out", "Normalize", "Reverse", "Louder 3 dB", "Louder 6 dB", "Quieter 3 dB", "Quieter 6 dB")
+            .forEachIndexed { i, n -> out.add(EffectEntry(n) { applyEffect(i) }) }
+        for (d in FxDefs.ALL) {
+            if (!FxDefs.enabled(this, d.name)) continue
+            out.add(EffectEntry(d.name) {
+                fillFromBand(d)
+                fillFromTrackFx(d)
+                showFxDialog(this, d) { p -> runFx(d, p) }
+            })
+        }
+        return out.sortedBy { it.name.lowercase() }
+    }
+
+    internal fun showEffectFinder() {
+        if (!effectsReady()) return
+        showEffectSearch(this, effectEntries(), prefs.recentEffects.split("|").filter { it.isNotBlank() })
+    }
+
+    /** Puts [name] first in the Recent effects list. */
+    internal fun noteRecentEffect(name: String) {
+        prefs.recentEffects = pushRecent(prefs.recentEffects, name)
+    }
+
     private fun effectsDial(): List<DialItem>? {
         if (!effectsReady()) return null
         val names = listOf(
@@ -849,7 +953,8 @@ class MainActivity : Activity() {
             "Louder 3 dB" to R.drawable.ic_speaker, "Louder 6 dB" to R.drawable.ic_speaker,
             "Quieter 3 dB" to R.drawable.ic_volume_low, "Quieter 6 dB" to R.drawable.ic_volume_low
         )
-        return names.mapIndexed { i, n -> DialItem(n.first, n.second, action = { applyEffect(i) }) }
+        return listOf(DialItem("Find effect", R.drawable.ic_search, action = { showEffectFinder() })) +
+            names.mapIndexed { i, n -> DialItem(n.first, n.second, action = { applyEffect(i) }) }
     }
 
     private fun viewDial(): List<DialItem> {
@@ -1051,7 +1156,7 @@ class MainActivity : Activity() {
                     }
                     item("Lead-in recording...", true) {
                         paramDialog(this@MainActivity, "Lead-in recording", listOf(DField("Countdown before recording (seconds, 0 to 30)", prefs.leadInSec.toString()))) { v ->
-                            prefs.leadInSec = gNum(v[0], 2.0, 0.0, 30.0).toInt()
+                            prefs.leadInSec = gNum(v[0], 0.0, 0.0, 30.0).toInt()
                             toast(if (prefs.leadInSec == 0) "Recording starts at once." else "Recording starts " + prefs.leadInSec + " s after you tap record.")
                         }
                     }
@@ -1088,6 +1193,13 @@ class MainActivity : Activity() {
                     item("Repeat last effect", editable && canFx && ((lastEffect >= 0 && lastEffectName?.let { FxDefs.enabled(this@MainActivity, it) } != false) || (lastFxRun != null && lastEffect < 0 && lastFxName?.let { FxDefs.enabled(this@MainActivity, it) } != false))) {
                         val r = lastFxRun
                         if (r != null) r() else applyEffect(lastEffect)
+                    }
+                    item("Find effect...", editable && canFx) { showEffectFinder() }
+                    val recents = prefs.recentEffects.split("|").filter { it.isNotBlank() }
+                    if (recents.isNotEmpty()) {
+                        sub("Recent effects", editable && canFx) {
+                            for (n in recents) item(n) { effectEntries().firstOrNull { it.name == n }?.run?.invoke() }
+                        }
                     }
                     sep()
                     val ok = editable && canFx
@@ -1957,7 +2069,7 @@ class MainActivity : Activity() {
         val mic = vb(R.drawable.ic_mic, "Microphone level", 8f) { toggleMicLevel() }
         micBtn = mic
         if (vis("reclevel")) add(mic, 36, 32, 6)
-        if (vis("playback")) {
+        if (vis("playback") && ws == 1) {
             muteBtn = vb(R.drawable.ic_speaker, "Mute playback", 8f, "Mute or unmute playback") { toggleMute() }
             add(muteBtn!!, 36, 32, 6)
             muteBtn?.active = project.masterMute
@@ -2014,7 +2126,7 @@ class MainActivity : Activity() {
         val strip = MasterStrip(this).apply {
             dbRange = prefs.meterDb.toFloat()
             setGain(project.master)
-            visibility = if (ws == 0) View.VISIBLE else View.GONE
+            visibility = if (ws == 1) View.GONE else View.VISIBLE
             muted = project.masterMute
             onMute = { toggleMute() }
             onGain = {
@@ -2099,6 +2211,7 @@ class MainActivity : Activity() {
     }
 
     internal fun refreshUi() {
+        updateClipBar()
         playBtn.kind = if (engine.playing && !recorder.active) IconButton.Kind.PAUSE else IconButton.Kind.PLAY
         recBtn.active = recorder.active
         panBtn.active = timeline.panOnly
@@ -2537,6 +2650,7 @@ class MainActivity : Activity() {
             this, prefs,
             peak = {
                 if (recorder.active) recorder.peak
+                else if (liveMonitor.active) liveMonitor.peak
                 else if (prefs.micMeter && micMeter.active) micMeter.peak
                 else null
             },
@@ -2563,8 +2677,9 @@ class MainActivity : Activity() {
 
     /** Opens the microphone for the live level, when it is allowed and nothing is recording. */
     private fun startMicMeter() {
-        if (!prefs.micMeter || recorder.active || micMeter.active) return
+        if (!prefs.micMeter || recorder.active || micMeter.active || liveMonitor.active) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        micMeter.source = MicInput.source(this, prefs.inputType)
         if (!micMeter.start()) toast("Couldn’t open the microphone for the level meter.")
     }
 
@@ -2738,6 +2853,7 @@ class MainActivity : Activity() {
                 until = b
             }
         }
+        engine.lowLatency = prefs.lowLatency == 2
         return engine.play(start, false, until)
     }
 
@@ -2834,6 +2950,7 @@ class MainActivity : Activity() {
         lastEffect = -1
         lastFxName = def.name
         lastFxRun = { runFx(def, p) }
+        noteRecentEffect(def.name)
         var auto = false
         if (!timeline.hasRange) {
             val c = timeline.selClip
@@ -2998,6 +3115,15 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
             return
         }
+        // From Android 13 a notification needs permission. Ask once, before the first take, and record either way.
+        if (android.os.Build.VERSION.SDK_INT >= 33 && prefs.bgRecording && !prefs.askedNotifications &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            prefs.askedNotifications = true
+            toast("Concerto shows a notification while it records, so it can keep going with the screen off.")
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
+            return
+        }
         startRecording()
     }
 
@@ -3022,13 +3148,29 @@ class MainActivity : Activity() {
         engine.stop()
         recFrom = timeline.head
         micMeter.stop()
+        liveMonitor.stop()
         recorder.gain = prefs.micGain / 100f
         recorder.monitor = prefs.inputMonitor
+        recorder.source = MicInput.source(this, prefs.inputType)
+        recorder.firstChannel = if (AudioDevices.maxChannels(AudioDevices.inp) > 2) prefs.inChannel else 0
+        // Monitor through the effects of the track the take will land on. A new track has none.
+        val target = timeline.selTrack
+        recorder.monitorFrom = if (!recNewTrack && target != null && target in project.tracks) target else null
         if (!recorder.start()) {
             toast("Microphone unavailable. Check the permission and try again.")
             return
         }
+        // While recording, the backing tracks and the click ask for the low latency path, unless that is switched off.
+        engine.lowLatency = prefs.lowLatency != 0
         if (project.click) engine.play(recFrom, true)
+        if (prefs.keepAwakeRec) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        bgRecord = prefs.bgRecording && RecordingService.start(this)
+        if (AudioDevices.isBluetoothMic(AudioDevices.inp)) {
+            toast("Bluetooth microphones sound thin. For music, use the built-in mic or a wired or USB mic.")
+        } else if (prefs.inputType == MicInput.RAW && !MicInput.rawSupported(this) && !rawNoticeShown) {
+            rawNoticeShown = true
+            toast("This phone has no raw microphone, so Concerto is using the Voice source instead.")
+        }
         // The take goes to the selected track, or to a new one, so the live preview draws on that row.
         val sel = timeline.selTrack
         val liveOn = if (!recNewTrack && sel != null && sel in project.tracks) sel else null
@@ -3039,6 +3181,9 @@ class MainActivity : Activity() {
 
     private fun stopRecording() {
         val pcm = recorder.stop()
+        bgRecord = false
+        RecordingService.stop(this)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val pcmR = recorder.lastRight
         timeline.endLive()
         val newTrack = recNewTrack
@@ -3061,6 +3206,9 @@ class MainActivity : Activity() {
         if (requestCode == REQ_MIC) {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) startRecording()
             else toast("Microphone access is needed to record.")
+        } else if (requestCode == REQ_NOTIFY) {
+            // Recording goes on whatever the answer was. Without the permission the notification is simply not shown.
+            startRecording()
         } else if (requestCode == REQ_MIC_LEVEL) {
             // The popup opens either way; without permission its bar just stays empty.
             if (grantResults.isEmpty() || grantResults[0] != PackageManager.PERMISSION_GRANTED) {
@@ -3165,6 +3313,24 @@ class MainActivity : Activity() {
             sub("Recording channels") {
                 item("1 (Mono)", true, prefs.recMono) { prefs.recMono = true }
                 item("2 (Stereo)", true, !prefs.recMono) { prefs.recMono = false }
+            }
+            sub("Input type") {
+                for ((k, name) in MicInput.NAMES.withIndex()) {
+                    item(name, true, prefs.inputType == k) {
+                        prefs.inputType = k
+                        toast("Input type: " + name + ". It is used for the next recording.")
+                    }
+                }
+            }
+            val chans = AudioDevices.maxChannels(AudioDevices.inp)
+            if (chans > 2) {
+                sub("Input channel") {
+                    item("Default inputs", true, prefs.inChannel == 0) { prefs.inChannel = 0 }
+                    for (c in 1..minOf(chans, 16)) item("Input $c", true, prefs.inChannel == c) { prefs.inChannel = c }
+                }
+            }
+            item("Measure latency...") {
+                showLatencyTest(this@MainActivity, prefs) { toast("Latency compensation set to " + prefs.latencyMs + " ms.") }
             }
             item("Rescan audio devices") {
                 val n = AudioDevices.rescan(this@MainActivity)
@@ -3728,12 +3894,16 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        timeline.removeCallbacks(liveTick)
+        liveMonitor.stop()
         leadPending?.let {
             timeline.removeCallbacks(it)
             leadPending = null
         }
         micPopup?.dismiss()
         micMeter.stop()
+        // A recording with its notification showing carries on with the screen off. Anything else stops here, as before.
+        if (recorder.active && bgRecord) return
         if (recorder.active) stopRecording()
         if (engine.playing) {
             engine.stop()
@@ -3748,6 +3918,8 @@ class MainActivity : Activity() {
         engine.stop()
         micMeter.stop()
         if (recorder.active) recorder.stop()
+        RecordingService.stop(this)
+        Project.onCheckpoint = null
     }
 
     companion object {
@@ -3758,6 +3930,7 @@ class MainActivity : Activity() {
         internal const val REQ_EXPORT = 5
         private const val REQ_FOLDER = 6
         private const val REQ_MIC_LEVEL = 7
+        private const val REQ_NOTIFY = 14
         internal const val REQ_PLUGIN = 8
         internal const val REQ_EXPORT_LABELS = 10
         internal const val REQ_SAMPLE_EXPORT = 11

@@ -18,6 +18,28 @@ class ReleaseNote(val code: Int, val name: String, val date: String, val items: 
 object WhatsNew {
     val RELEASES = listOf(
         ReleaseNote(
+            26, "1.6", "23 Dec 2026", listOf(
+                "Cleaner recordings" to "Concerto can ask the phone for the raw microphone, with no automatic gain or noise reduction, and it now records in 32-bit float. Pick the Input type under Audio setup.",
+                "Record at once" to "Recording starts the moment you tap record. If you want a countdown, set it under Preferences.",
+                "Measure latency" to "Concerto plays clicks, listens for them and sets Latency compensation for you, so what you record lines up with what you hear.",
+                "Lower delay" to "Playback asks Android for its fast path while you record, input monitoring reads the microphone in smaller pieces, and new installs start at your phone's own sample rate.",
+                "Record with the screen off" to "A recording now carries on when the screen turns off or you switch apps. A notification shows while it does, and you can tap it to come back.",
+                "Interface inputs" to "On a multichannel USB interface, pick which input to record from. Concerto also tells you when the microphone is a Bluetooth one, because they sound thin for music.",
+                "Clip bar on phones" to "Select a clip and a bar of one-tap actions appears above the controls. It has Split, Cut, Copy, Paste, Duplicate and Delete, and More opens the full clip menu.",
+                "Undo after delete" to "After you delete something, a message with an Undo button shows for a few seconds, so a slip costs one tap.",
+                "Find effect" to "Search every effect by name. On a phone this is the way to reach all of them. The effects you used lately are listed first.",
+                "Export remembers" to "The Export window comes back with the format, sample rate and switches you used last time.",
+                "New effect windows" to "Every effect in the Effect menu now has knobs like the live effects, and many show a picture that moves as you turn them, like the level by frequency for EQ or the curve of a compressor. There is a Reset button too.",
+                "Menus that fit" to "The track and clip menus slide up to fit the screen and scroll when they are long.",
+                "Hear your effects" to "With headphones in, input monitoring now plays the selected track's live effects. The take is still recorded dry.",
+                "More effect graphs" to "Eleven more effects have a graph or picture beside their settings.",
+                "Drag the slider" to "In Amplify, Match loudness, Change pitch and Deep stretch, drag the slider under the big number.",
+                "Volume in Studio" to "The Studio workspace now has the same volume and level strip on the right as Simple.",
+                "Faster processing" to "The spectrogram and Reverb now run in native code.",
+                "Fixes and icons" to "A crash on launch is fixed, the three dots on a clip open its menu, and more menu items have icons."
+            )
+        ),
+        ReleaseNote(
             25, "1.5", "18 Dec 2026", listOf(
                 "Projects page on phones" to "Concerto now opens on your projects, so it no longer jumps straight into recording. Press Back in the editor to return to it.",
                 "Four new live effects" to "Equalizer, Filter, Noise Gate and Delay can be added to any track or to the master.",

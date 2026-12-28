@@ -245,6 +245,11 @@ class TrackState(
 class Snapshot(val tracks: List<TrackState>, val label: String = "Edit")
 
 class Project {
+    companion object {
+        /** Told about every edit as it is saved for Undo, with its name. The app uses it to offer Undo after a delete. */
+        var onCheckpoint: ((String) -> Unit)? = null
+    }
+
     var nextId = 1
         private set
     @Volatile var revision = 0
@@ -402,7 +407,10 @@ class Project {
     }
 
     /** Call right before an edit. */
-    fun checkpoint(label: String = "Edit") = pushUndo(snapshot(label))
+    fun checkpoint(label: String = "Edit") {
+        pushUndo(snapshot(label))
+        onCheckpoint?.invoke(label)
+    }
 
     /** Use when the state before an edit was captured earlier, for example at the start of a drag. */
     fun pushUndo(s: Snapshot) {

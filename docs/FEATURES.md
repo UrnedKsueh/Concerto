@@ -30,7 +30,7 @@ This is the complete list of what Concerto does. For a short overview see the [R
 
 ## Recording
 
-- Record to the selected track or a new track, with a lead-in countdown, input monitoring, a microphone level meter, adjustable input gain and latency compensation.
+- Record to the selected track or a new track, with a lead-in countdown, input monitoring with the track's live effects, a microphone level meter, adjustable input gain and latency compensation. Recordings are captured as 32-bit float where the phone allows it. Choose the input type (Raw, Voice or Standard), pick a channel on a multichannel USB interface, and let Measure latency set the compensation for you. Recording carries on with the screen off, with a notification showing.
 - A live preview clip grows on the timeline while recording.
 - Choose playback and recording devices (speakers, headphones, Bluetooth, USB) from the Audio setup menu.
 - With the metronome on, recording also plays the existing tracks. Use headphones.
@@ -73,6 +73,7 @@ Sweep, Keypad tones, Noise, Silence, Tone, Plucked string, Click pattern and Lay
 - Projects save as one `.cnp` file (a zip containing `project.json` and 16-bit audio). The file type can be opened from a file manager.
 - Autosave when the app goes to the background; on the next launch Concerto offers to restore the session.
 - Import MP3, WAV, M4A, OGG and FLAC using Android's own decoders.
+- Every effect in the Effect menu opens a window with knobs, chips for choices and a Reset button. EQ and filters, dynamics, fades, delay, reverb and tremolo also draw a picture of what they will do, which follows the knobs. Amplify, Match loudness, Pitch and Deep stretch show the amount as a big number.
 - Export WAV as 16-bit, 24-bit or 32-bit float. Title, artist, album and other tags are written to a `LIST INFO` chunk.
 - Export one mixed file, one file per track (stems, all the same length, named after the tracks and saved in a folder you pick), or just the selected range. Stems include each track's effects, volume and pan, and leave out the master effects. Choose 44.1 or 48 kHz, normalize to -1 dB and switch dither on or off. A progress bar with Cancel shows while it writes, and Share and Open buttons appear when it finishes.
 - Share audio through the system share sheet.

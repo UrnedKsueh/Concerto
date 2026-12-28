@@ -81,6 +81,12 @@ abstract class BaseBtn(ctx: Context, private val radiusDp: Float) : View(ctx) {
     }
 }
 
+private class OvalOutline : ViewOutlineProvider() {
+    override fun getOutline(view: View, outline: android.graphics.Outline) {
+        outline.setOval(0, 0, view.width, view.height)
+    }
+}
+
 /**
  * Play, pause, stop and record, drawn as solid shapes. Play and pause swap with a small spring, and
  * the record button pulses while it is recording. flat drops the box (for the phone's bottom bar),
@@ -119,11 +125,7 @@ class IconButton(
     init {
         if (ringColor != 0) {
             elevation = 8f * dens
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: android.graphics.Outline) {
-                    outline.setOval(0, 0, view.width, view.height)
-                }
-            }
+            outlineProvider = OvalOutline()
         }
     }
 

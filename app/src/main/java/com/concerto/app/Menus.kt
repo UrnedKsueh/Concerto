@@ -49,6 +49,26 @@ fun autoIcon(label: String): Int {
     if (l.isEmpty()) return 0
     fun has(vararg k: String) = k.any { l.contains(it) }
     return when {
+        l.startsWith("find effect") -> R.drawable.ic_search
+        l.startsWith("recent effects") -> R.drawable.ic_clock
+        l == "vocoder" -> R.drawable.ic_mic
+        l.startsWith("shorten silences") -> R.drawable.ic_silence
+        l == "tail fade" || l == "shaped fade" -> R.drawable.ic_fade_out
+        l.startsWith("blend ") -> R.drawable.ic_join
+        l == "fit project" -> R.drawable.ic_zfit
+        l.startsWith("take the tour") -> R.drawable.ic_book
+        l.startsWith("what's new") || l == "startup animation" -> R.drawable.ic_spark
+        l.startsWith("grid and") -> R.drawable.ic_grid
+        l == "pan only" -> R.drawable.ic_hand
+        l == "back" -> R.drawable.ic_back
+        l == "forward" -> R.drawable.ic_fwd
+        l == "projects" -> R.drawable.ic_folder
+        l == "file" -> R.drawable.ic_file
+        l == "edit" -> R.drawable.ic_pencil
+        l == "view" -> R.drawable.ic_eye
+        l == "select" -> R.drawable.ic_select_all
+        l == "help" -> R.drawable.ic_info
+        l == "stop recording" -> R.drawable.ic_stop
         l.startsWith("volume and") -> R.drawable.ic_speaker
         l.startsWith("fading") -> R.drawable.ic_fade_in
         l.startsWith("pitch and tempo") -> R.drawable.ic_music
@@ -238,7 +258,15 @@ class DeskMenus(private val ctx: Context) {
     fun showAt(anchor: View, x: Int, y: Int, items: List<MItem>, big: Boolean = false, onGone: () -> Unit) {
         dismiss()
         this.big = big
-        val pop = popup(items, true)
+        // The menu starts at the spot that was tapped. When it would run off the bottom of the screen it slides up to fit,
+        // and when it is taller than the whole screen it scrolls.
+        val win = Rect()
+        anchor.getWindowVisibleDisplayFrame(win)
+        val loc = IntArray(2)
+        anchor.getLocationOnScreen(loc)
+        val margin = dp(8)
+        val top = loc[1] + y
+        val pop = popup(items, true, win.height() - 2 * margin)
         main = pop
         pop.setOnDismissListener {
             side?.dismiss()
@@ -246,7 +274,10 @@ class DeskMenus(private val ctx: Context) {
             if (main === pop) main = null
             onGone()
         }
-        pop.showAsDropDown(anchor, x, y - anchor.height)
+        var shift = top + lastHeight - (win.bottom - margin)
+        if (shift < 0) shift = 0
+        if (top - shift < win.top + margin) shift = top - (win.top + margin)
+        pop.showAsDropDown(anchor, x, y - anchor.height - shift)
         pop.pop(false)
     }
 
@@ -300,7 +331,7 @@ class DeskMenus(private val ctx: Context) {
         // When some rows have a dot or icon, every row keeps that space so the labels line up.
         val real = items.filter { !it.separator }
         val withIcon = real.count { it.dot != 0 || it.icon != 0 || autoIcon(it.label) != 0 }
-        val slot = real.any { it.dot != 0 } || withIcon >= 2
+        val slot = real.any { it.dot != 0 } || withIcon >= 1
         // A check mark only gets its own column on the left when no row has an icon or dot. Otherwise it sits at
         // the right end of its row, so the icons start at the left edge of the menu instead of after an empty column.
         val lead = !slot && real.any { it.checked }

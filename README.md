@@ -79,7 +79,7 @@ Want to make sound from scratch? Open **Generate > Step Sequencer**, write a pat
 ## FAQ
 
 **Does Concerto collect my data or need an account?**
-No. It has no accounts and does not request the internet permission. The only permission it asks for is the microphone, and only when you record. (On Android 9 and older it can also ask for storage, to save exports to your Music folder.)
+No. It has no accounts and does not request the internet permission. The only permission it asks for is the microphone, and only when you record. While a recording runs it shows a notification, which is what lets Android keep recording with the screen off. On Android 13 and newer it asks once for permission to show that notification. (On Android 9 and older it can also ask for storage, to save exports to your Music folder.)
 
 **Where are my projects and exports?**
 Projects are saved wherever you choose in Android's file picker. Exported WAV files go where you pick too, and stems go into a folder you pick. The Step Sequencer only writes to `Music/Concerto Step Sequencer` when you tap Save WAV. **Send** does not leave any files behind.
@@ -100,7 +100,7 @@ Not in Concerto. Projects are plain files, so any sync app can handle them.
 
 You only need this if you want to change the code.
 
-**You need:** JDK 17 and the Android SDK (platform 35). Android Studio or Android Code Studio can open the folder directly.
+**You need:** JDK 17, the Android SDK (platform 35), the Android NDK and CMake. Android Studio or Android Code Studio can open the folder directly.
 
 ```sh
 git clone https://github.com/UrnedKsueh/Concerto.git
